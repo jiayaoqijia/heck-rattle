@@ -1,0 +1,75 @@
+// Copyright 2026 The heck-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+use crate::convert::{Style, convert};
+use std::fmt::{self, Display, Formatter};
+
+const STYLE: Style = Style {
+    starts_upper: true,
+    words_upper: true,
+    rest_upper: true,
+    separator: Some('_'),
+};
+
+/// In SHOUTY_SNAKE_CASE, words are in uppercase, with an underscore between two.
+///
+/// ```
+/// use heck::ToShoutySnakeCase;
+///
+/// let sentence = "That world is growing in this minute.";
+/// assert_eq!(sentence.to_shouty_snake_case(), "THAT_WORLD_IS_GROWING_IN_THIS_MINUTE");
+/// ```
+pub trait ToShoutySnakeCase {
+    ghost bytes: { Self → List ℕ };
+
+    fn to_shouty_snake_case(self) -> String
+        ensures { result ≡ specs.on_bytes specs.shouty_snake_case (bytes self) };
+}
+
+impl ToShoutySnakeCase for &str {
+    ghost bytes = { λ it. it.now };
+
+    fn to_shouty_snake_case(self) -> String {
+        convert(self, STYLE)
+    }
+}
+
+/// Oh heck, this is another name for [`ToShoutySnakeCase`].
+pub trait ToShoutySnekCase {
+    ghost bytes: { Self → List ℕ };
+
+    fn TO_SHOUTY_SNEK_CASE(self) -> String
+        ensures { result ≡ specs.on_bytes specs.shouty_snake_case (bytes self) };
+}
+
+impl<T: ToShoutySnakeCase> ToShoutySnekCase for T {
+    ghost bytes = { T-ToShoutySnakeCase.bytes };
+
+    fn TO_SHOUTY_SNEK_CASE(self) -> String {
+        self.to_shouty_snake_case()
+    }
+}
+
+/// Its `Display` writes the text in shouty snake case.
+///
+/// ```
+/// use heck::AsShoutySnakeCase;
+///
+/// let sentence = "That world is growing in this minute.";
+/// assert_eq!(format!("{}", AsShoutySnakeCase(sentence)), "THAT_WORLD_IS_GROWING_IN_THIS_MINUTE");
+/// ```
+#[derive(Drop)]
+pub struct AsShoutySnakeCase<T: AsRef<str>>(pub T);
+
+impl<T: AsRef<str>> Display for AsShoutySnakeCase<T> {
+    ghost shows = {
+        λ it. Some λ written.
+          (text : List ℕ)
+          × T-AsStr.as_ref_gives it.field-0 text
+          × (written ≡ specs.on_bytes specs.shouty_snake_case text)
+    };
+
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.write_str(convert(self.0.as_ref(), STYLE).as_str())
+    }
+}

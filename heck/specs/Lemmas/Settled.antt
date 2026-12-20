@@ -1,0 +1,144 @@
+-- Copyright 2026 The heck-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- For most characters the other case is final: a second change does nothing. These are the tests for that. They
+-- compute, so a claim about given characters is proved by `refl`.
+
+from Prim.Native.Nat use ℕ, ◌<◌
+from Rattle.heck.specs.Lemmas.Ascii use every, every_is, just
+from Rattle.heck.specs.Tables use
+    alphanumeric_ranges, lowercase_ranges, to_lowercase_long, to_lowercase_runs, to_uppercase_long, to_uppercase_runs,
+    uppercase_ranges
+from Rattle.heck.specs.Unicode use is_lower, is_separator, is_upper, kind, to_lowercase, to_uppercase
+from Rattle.heck.specs.Words use ended, last_cased, split, starts_word, words
+from Rattle.heck.types use unicode-Kind as Kind
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use refl, ◌≡◌
+
+abbrev pub all : (ℕ → Bool) → List ℕ → Bool
+all _ [] = true
+all test (c ∷ rest) = test c && all test rest
+
+-- A letter or digit that isn't uppercase and has no other lowercase.
+abbrev pub stays_low : ℕ → Bool
+stays_low c = not (is_separator (kind c)) && not (is_upper (kind c)) && just c (to_lowercase c)
+
+-- A letter or digit that isn't lowercase and has no other uppercase.
+abbrev pub stays_up : ℕ → Bool
+stays_up c = not (is_separator (kind c)) && not (is_lower (kind c)) && just c (to_uppercase c)
+
+-- Of all letters and digits, 550 fail this: İ, whose lowercase has a separate dot, and 549 uppercase characters that
+-- have no lowercase, such as ϒ, ℂ and 𝐀.
+abbrev pub settles_low : ℕ → Bool
+settles_low c = all stays_low (to_lowercase c)
+
+-- 1072 fail this: lowercase characters that have no uppercase, such as ª and ĸ, and those whose uppercase has a
+-- separate mark, such as ǰ.
+abbrev pub settles_up : ℕ → Bool
+settles_up c = all stays_up (to_uppercase c)
+
+-- A letter or digit that can be the first of a capitalized word.
+abbrev pub stays_first : ℕ → Bool
+stays_first c = just c (to_uppercase c) && (stays_low c || (is_upper (kind c) && settles_low c))
+
+abbrev pub settles_first : List ℕ → Bool
+settles_first [] = false
+settles_first (c ∷ rest) = stays_first c && all stays_low rest
+
+-- 651 fail this: the 550, and 101 whose uppercase has several characters, such as ß, ŉ and ﬁ.
+abbrev pub settles_title : ℕ → Bool
+settles_title c = settles_low c && settles_first (to_uppercase c)
+
+-- All letters and digits of the text pass the test. The other characters don't matter, since no conversion keeps them.
+abbrev pub settled : (ℕ → Bool) → List ℕ → Bool
+settled test = all (λ c. is_separator (kind c) || test c)
+
+-- ---- ASCII
+
+abbrev pub is_ascii : List ℕ → Type 0
+is_ascii [] = Unit {0}
+is_ascii (c ∷ rest) = c < 128 × is_ascii rest
+
+in_ascii : (test : ℕ → Bool) → every 128 (λ c. is_separator (kind c) || test c) ≡ true → (text : List ℕ) →
+    is_ascii text → settled test text ≡ true
+in_ascii _ _ [] _ = refl
+in_ascii test fine (c ∷ rest) (small, others) =
+    let this : (is_separator (kind c) || test c) ≡ true =
+      every_is 128 (λ c. is_separator (kind c) || test c) c fine small in
+    let later : settled test rest ≡ true = in_ascii test fine rest others in
+      (λ i. this i && later i)
+
+low_ascii : every 128 (λ c. is_separator (kind c) || settles_low c) ≡ true
+unfolding alphanumeric_ranges lowercase_ranges to_lowercase_long to_lowercase_runs uppercase_ranges
+low_ascii = refl
+
+up_ascii : every 128 (λ c. is_separator (kind c) || settles_up c) ≡ true
+unfolding alphanumeric_ranges lowercase_ranges to_uppercase_long to_uppercase_runs uppercase_ranges
+up_ascii = refl
+
+title_ascii : every 128 (λ c. is_separator (kind c) || settles_title c) ≡ true
+unfolding
+    alphanumeric_ranges lowercase_ranges to_lowercase_long to_lowercase_runs to_uppercase_long to_uppercase_runs
+    uppercase_ranges
+title_ascii = refl
+
+pub ascii_settles_low : (text : List ℕ) → is_ascii text → settled settles_low text ≡ true
+ascii_settles_low = in_ascii settles_low low_ascii
+
+pub ascii_settles_up : (text : List ℕ) → is_ascii text → settled settles_up text ≡ true
+ascii_settles_up = in_ascii settles_up up_ascii
+
+pub ascii_settles_title : (text : List ℕ) → is_ascii text → settled settles_title text ≡ true
+ascii_settles_title = in_ascii settles_title title_ascii
+
+-- ---- From a text to its words
+
+-- A letter or digit that passes.
+abbrev pub good : (ℕ → Bool) → ℕ → Bool
+good test c = not (is_separator (kind c)) && test c
+
+-- Every word has a character, and all of them pass.
+abbrev pub all_good : (ℕ → Bool) → List (List ℕ) → Bool
+all_good _ [] = true
+all_good _ ([] ∷ _) = false
+all_good test ((c ∷ word) ∷ rest) = all (good test) (c ∷ word) && all_good test rest
+
+pub all_both : (test : ℕ → Bool) (one two : List ℕ) → all test one ≡ true → all test two ≡ true →
+    all test (one ++ two) ≡ true
+all_both _ [] two _ fine = fine
+all_both test (c ∷ one) two first second =
+    let later : all test (one ++ two) ≡ true = all_both test one two (grind_qf only first) second in
+      grind_qf only (first, later)
+
+ended_good : (test : ℕ → Bool) (word : List ℕ) (later : List (List ℕ)) → all (good test) word ≡ true →
+    all_good test later ≡ true → all_good test (ended word later) ≡ true
+ended_good _ [] _ _ fine = fine
+ended_good test (c ∷ word) later own fine = (λ i. own i && fine i)
+
+split_good : (test : ℕ → Bool) (word : List ℕ) (last : Kind) (text : List ℕ) → all (good test) word ≡ true →
+    settled test text ≡ true → all_good test (split word last text) ≡ true
+split_good test word last [] own _ = ended_good test word [] own refl
+split_good test word last (c ∷ rest) own fine =
+    let others : settled test rest ≡ true = grind_qf only fine in
+      go (is_separator (kind c)) (starts_word last c rest) refl (split_good test [] Kind.Uncased rest refl others)
+        (λ this. split_good test [ c ] (kind c) rest (λ i. this i && true) others)
+        (λ this.
+          split_good test (word ++ [ c ]) (last_cased last (kind c)) rest
+            (all_both (good test) word [ c ] own (λ i. this i && true)) others)
+  where
+    this_one : is_separator (kind c) ≡ false → good test c ≡ true
+    this_one letter = grind_qf only (letter, fine)
+    go : (b s : Bool) → is_separator (kind c) ≡ b → all_good test (split [] Kind.Uncased rest) ≡ true →
+        (good test c ≡ true → all_good test (split [ c ] (kind c) rest) ≡ true) →
+        (good test c ≡ true → all_good test (split (word ++ [ c ]) (last_cased last (kind c)) rest) ≡ true) →
+        all_good test
+            (cond b (ended word (split [] Kind.Uncased rest))
+              (cond s (ended word (split [ c ] (kind c) rest)) (split (word ++ [ c ]) (last_cased last (kind c)) rest)))
+          ≡ true
+    go true _ _ between _ _ = ended_good test word (split [] Kind.Uncased rest) own between
+    go false true letter _ starts _ = ended_good test word (split [ c ] (kind c) rest) own (starts (this_one letter))
+    go false false letter _ _ goes_on = goes_on (this_one letter)
+
+pub words_good : (test : ℕ → Bool) (text : List ℕ) → settled test text ≡ true → all_good test (words text) ≡ true
+words_good test text fine = split_good test [] Kind.Uncased text refl fine

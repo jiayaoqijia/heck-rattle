@@ -1,0 +1,29 @@
+-- Copyright 2026 The heck-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The form of the lists of characters, as a check on them. The proof checker computes it.
+
+from Prim.Native.Nat use ℕ, ◌+◌
+from Rattle.heck.specs.Tables use alphanumeric_ranges, lowercase_ranges, uppercase_ranges
+from native.Bool use leb
+from std.Bool use Bool, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Path use refl, ◌≡◌
+
+-- The first range starts at `bound` or later, each ends where it starts or later, and between two of them is a gap.
+-- So the ranges are in order, and none could be joined with the next.
+abbrev pub apart : (bound : ℕ) → List (ℕ × ℕ) → Bool
+apart _ [] = true
+apart bound (range ∷ rest) = leb bound range.0 && leb range.0 range.1 && apart (range.1 + 2) rest
+
+pub alphanumeric_apart : apart 0 alphanumeric_ranges ≡ true
+unfolding alphanumeric_ranges
+alphanumeric_apart = refl
+
+pub lowercase_apart : apart 0 lowercase_ranges ≡ true
+unfolding lowercase_ranges
+lowercase_apart = refl
+
+pub uppercase_apart : apart 0 uppercase_ranges ≡ true
+unfolding uppercase_ranges
+uppercase_apart = refl

@@ -1,0 +1,121 @@
+// Copyright 2026 The heck-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The one pass over the text that all conversions share.
+
+use crate::unicode::Kind::{Lower, Separator, Uncased, Upper};
+use crate::unicode::{Kind, kind, push_lowercase, push_uppercase};
+use std::str::Chars;
+
+/// Which characters are written in uppercase, and what stands between two words.
+#[derive(Clone, Copy)]
+pub(crate) struct Style {
+    /// The first character of the first word.
+    pub(crate) starts_upper: bool,
+    /// The first character of each other word.
+    pub(crate) words_upper: bool,
+    /// All other characters.
+    pub(crate) rest_upper: bool,
+    pub(crate) separator: Option<char>,
+}
+
+/// It looks at each character once, with the next one, and writes it at once.
+pub(crate) fn convert(text: &str, style: Style) -> String
+    ensures { result ≡ specs.on_bytes (specs.steps.converted style) text.now }
+{
+    let mut out = String::with_capacity(text.len() + text.len() / 4 + 4);
+    let mut rest = text.chars();
+    let Some(first) = rest.next() else {
+        return out;
+    };
+    let (mut c, mut own) = (first, kind(first));
+    let (mut started, mut in_word, mut last) = (false, false, Uncased);
+    loop {
+        let next = rest.next();
+        let after = match next {
+            Some(d) => kind(d),
+            None => Separator,
+        };
+        if own.is_separator() {
+            in_word = false;
+            last = Uncased;
+        } else {
+            let mut upper = style.rest_upper;
+            if !in_word || starts_word(last, own, after) {
+                upper = style.starts_upper;
+                if started {
+                    upper = style.words_upper;
+                    push_separator(&mut out, style.separator);
+                }
+                started = true;
+                in_word = true;
+            }
+            push(&mut out, c, upper, after, &rest);
+            last = last_cased(last, own);
+        }
+        let Some(d) = next else {
+            return out;
+        };
+        c = d;
+        own = after;
+    }
+}
+
+/// Whether a word starts at a character of the kind `own`, inside a run of letters and digits.
+#[inline(always)]
+fn starts_word(last: Kind, own: Kind, after: Kind) -> bool
+    ensures { result ≡ specs.steps.starts_by last own after }
+{
+    own.is_upper() && (last.is_lower() || last.is_upper() && after.is_lower())
+}
+
+#[inline(always)]
+fn last_cased(last: Kind, now: Kind) -> Kind
+    ensures { result ≡ specs.words.last_cased last now }
+{
+    match now {
+        Uncased => last,
+        Separator | Lower | Upper => now,
+    }
+}
+
+#[inline(always)]
+fn push_separator(out: &mut String, separator: Option<char>)
+    ensures { out.new ≡ out.old ++ specs.utf8.encode_all (specs.steps.between separator) }
+{
+    if let Some(separator) = separator {
+        out.push(separator);
+    }
+}
+
+/// Writes one character of a word. `after` is the kind of the next one, and `rest` is the text after that.
+#[inline(always)]
+fn push(out: &mut String, c: char, upper: bool, after: Kind, rest: &Chars<'_>)
+    ensures {
+        out.new
+          ≡ out.old ++ specs.utf8.encode_all (specs.steps.one upper
+              (specs.steps.ends_after_upper after (specs.steps.characters_of rest.now)) c)
+    }
+{
+    if upper {
+        push_uppercase(out, c);
+    } else if c == 'Σ' && ends_word(after, rest) {
+        out.push('ς');
+    } else {
+        push_lowercase(out, c);
+    }
+}
+
+/// Whether a word ends after an uppercase letter.
+fn ends_word(after: Kind, rest: &Chars<'_>) -> bool
+    ensures { result ≡ specs.steps.ends_after_upper after (specs.steps.characters_of rest.now) }
+{
+    match after {
+        Separator => true,
+        Upper => match rest.clone().next() {
+            Some(c) => kind(c).is_lower(),
+            None => false,
+        },
+        Uncased | Lower => false,
+    }
+}

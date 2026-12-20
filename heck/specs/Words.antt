@@ -1,0 +1,42 @@
+-- Copyright 2026 The heck-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Where words start and end. A word and a text are lists of characters, and a character is its number.
+
+from Prim.Native.Nat use ℕ
+from Rattle.heck.specs.Unicode use is_lower, is_separator, is_upper, kind
+from Rattle.heck.types use unicode-Kind as Kind
+from std.Bool use Bool, cond, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+
+abbrev pub kind_of_first : List ℕ → Kind
+kind_of_first [] = Kind.Separator
+kind_of_first (c ∷ _) = kind c
+
+-- Words are made of letters and digits, and any other character ends one. A word may also start inside such a run, at
+-- an uppercase letter. `last` is the kind of the last letter that has a case before it in the run:
+--   - if that is lowercase, a word starts: hello|World, abc123|Def
+--   - if it is uppercase too, a word starts if a lowercase letter follows: XML|Http, but not XMLH
+abbrev pub starts_word : (last : Kind) (c : ℕ) (rest : List ℕ) → Bool
+starts_word last c rest = is_upper (kind c) && (is_lower last || (is_upper last && is_lower (kind_of_first rest)))
+
+-- A digit has no case, and neither has a letter of most scripts. After one, the letter before it still counts.
+abbrev pub last_cased : (last now : Kind) → Kind
+last_cased last Kind.Uncased = last
+last_cased _ now = now
+
+-- Leaves out a word with no characters.
+abbrev pub ended : (word : List ℕ) → List (List ℕ) → List (List ℕ)
+ended [] later = later
+ended (c ∷ word) later = (c ∷ word) ∷ later
+
+-- `word` has the characters of the current word so far.
+abbrev pub split : (word : List ℕ) (last : Kind) (text : List ℕ) → List (List ℕ)
+split word last [] = ended word []
+split word last (c ∷ rest) =
+    cond (is_separator (kind c)) (ended word (split [] Kind.Uncased rest))
+      (cond (starts_word last c rest) (ended word (split [ c ] (kind c) rest))
+        (split (word ++ [ c ]) (last_cased last (kind c)) rest))
+
+abbrev pub words : List ℕ → List (List ℕ)
+words = split [] Kind.Uncased

@@ -1,0 +1,326 @@
+-- Copyright 2026 The heck-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- For the six cases with a separator, a second conversion changes nothing, if every letter and digit of the text
+-- settles. All of ASCII does.
+
+from Prim.Native.Nat use ℕ
+from Rattle.core.specs.Lemmas.Text.Characters use characters_back
+from Rattle.core.specs.Text.Characters use characters_of
+from Rattle.core.specs.Text.Utf8 use AreScalars, encode_all
+from Rattle.heck.specs use
+    capitalized, joined, kebab_case, lowered, on_bytes, shouty_kebab_case, shouty_snake_case, snake_case, title_case,
+    train_case,
+    uppered
+from Rattle.heck.specs.Lemmas.Ascii use just_is
+from Rattle.heck.specs.Lemmas.Settled use
+    all, all_both, all_good, ascii_settles_low, ascii_settles_title, ascii_settles_up, good, is_ascii, settled,
+    settles_first, settles_low, settles_title, settles_up, stays_first, stays_low, stays_up, words_good
+from Rattle.heck.specs.Lemmas.Words use each, is_empty, is_word, unbroken, words_joined
+from Rattle.heck.specs.Tables use
+    alphanumeric_ranges, lowercase_ranges, to_lowercase_long, to_lowercase_runs, to_uppercase_long, to_uppercase_runs,
+    uppercase_ranges
+from Rattle.heck.specs.Unicode use
+    in_long, in_runs, is_lower, is_separator, is_upper, kind, other_case, to_lowercase, to_uppercase
+from Rattle.heck.specs.Words use kind_of_first, last_cased, words
+from Rattle.heck.types use unicode-Kind as Kind
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, not, true, ◌&&◌
+from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Logic use inl
+from std.Option use Option, none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- A character never becomes nothing
+
+abbrev all_some : List (ℕ × List ℕ) → Bool
+all_some [] = true
+all_some ((_, targets) ∷ rest) = not (is_empty targets) && all_some rest
+
+long_some : (long : List (ℕ × List ℕ)) (c : ℕ) → all_some long ≡ true → is_empty (in_long long c) ≡ false
+long_some [] c _ = refl
+long_some ((key, targets) ∷ rest) c fine = go (eqb c key) (long_some rest c (grind_qf only fine))
+  where
+    go : (b : Bool) → is_empty (in_long rest c) ≡ false → is_empty (cond b targets (in_long rest c)) ≡ false
+    go true _ = grind_qf only fine
+    go false later = later
+
+case_some : (runs : List (ℕ × ℕ × ℕ × ℕ)) (long : List (ℕ × List ℕ)) (c : ℕ) → all_some long ≡ true →
+    is_empty (other_case runs long c) ≡ false
+case_some runs long c fine = go (in_runs runs c)
+  where
+    go : (found : Option ℕ) →
+        is_empty (elim found [ some target ↦ [ target ] | none ↦ in_long long c ]) ≡ false
+    go (some _) = refl
+    go none = long_some long c fine
+
+lower_some : all_some to_lowercase_long ≡ true
+unfolding to_lowercase_long
+lower_some = refl
+
+upper_some : all_some to_uppercase_long ≡ true
+unfolding to_uppercase_long
+upper_some = refl
+
+pub lowercase_some : (c : ℕ) → is_empty (to_lowercase c) ≡ false
+lowercase_some c = case_some to_lowercase_runs to_lowercase_long c lower_some
+
+pub uppercase_some : (c : ℕ) → is_empty (to_uppercase c) ≡ false
+uppercase_some c = case_some to_uppercase_runs to_uppercase_long c upper_some
+
+some_before : (one two : List ℕ) → is_empty one ≡ false → is_empty (one ++ two) ≡ false
+some_before [] _ clash = absurd (cc only clash)
+some_before (_ ∷ _) _ _ = refl
+
+-- ---- Lowercase
+
+-- ς, for the end of a word.
+last_sigma : all stays_low [ 0x3C2 ] ≡ true
+unfolding alphanumeric_ranges lowercase_ranges to_lowercase_long to_lowercase_runs uppercase_ranges
+last_sigma = refl
+
+sigma_goes : stays_low 0x3A3 ≡ false
+unfolding alphanumeric_ranges lowercase_ranges to_lowercase_long to_lowercase_runs uppercase_ranges
+sigma_goes = refl
+
+pub lowered_stays : (word : List ℕ) → all (good settles_low) word ≡ true → all stays_low (lowered word) ≡ true
+lowered_stays [] _ = refl
+lowered_stays (c ∷ []) fine = go (eqb c 0x3A3)
+  where
+    go : (b : Bool) → all stays_low (cond b [ 0x3C2 ] (to_lowercase c)) ≡ true
+    go true = last_sigma
+    go false = grind_qf only fine
+lowered_stays (c ∷ d ∷ rest) fine =
+    all_both stays_low (to_lowercase c) (lowered (d ∷ rest)) (grind_qf only fine)
+      (lowered_stays (d ∷ rest) (grind_qf only fine))
+
+pub low_is : (c : ℕ) → stays_low c ≡ true → to_lowercase c ≡ [ c ]
+low_is c fine = just_is c (to_lowercase c) (grind_qf only fine)
+
+pub not_sigma : (c : ℕ) → stays_low c ≡ true → eqb c 0x3A3 ≡ false
+not_sigma c fine = go (eqb c 0x3A3) refl
+  where
+    go : (b : Bool) → eqb c 0x3A3 ≡ b → b ≡ false
+    go false _ = refl
+    go true is =
+        let same : c ≡ 0x3A3 = grind_qf only is in
+          absurd (cc only (sym fine ∙ ap stays_low same ∙ sigma_goes))
+
+pub lowered_same : (word : List ℕ) → all stays_low word ≡ true → lowered word ≡ word
+lowered_same [] _ = refl
+lowered_same (c ∷ []) fine =
+    let this : stays_low c ≡ true = grind_qf only fine in
+      ap (λ b. cond b [ 0x3C2 ] (to_lowercase c)) (not_sigma c this) ∙ low_is c this
+lowered_same (c ∷ d ∷ rest) fine =
+    let this : stays_low c ≡ true = grind_qf only fine in
+    let later : lowered (d ∷ rest) ≡ d ∷ rest = lowered_same (d ∷ rest) (grind_qf only fine) in
+      (λ i. low_is c this i ++ later i)
+
+-- Without uppercase letters, no word starts inside.
+pub low_unbroken : (last : Kind) (word : List ℕ) → all stays_low word ≡ true → unbroken last word ≡ true
+low_unbroken _ [] _ = refl
+low_unbroken last (c ∷ rest) fine =
+    let letter : is_separator (kind c) ≡ false = grind_qf only fine in
+    let not_upper : is_upper (kind c) ≡ false = grind_qf only fine in
+    let later : unbroken (last_cased last (kind c)) rest ≡ true =
+      low_unbroken (last_cased last (kind c)) rest (grind_qf only fine) in
+      grind_qf only (letter, not_upper, later)
+
+pub lowered_some : (word : List ℕ) → is_empty word ≡ false → is_empty (lowered word) ≡ false
+lowered_some [] clash = clash
+lowered_some (c ∷ []) _ = go (eqb c 0x3A3)
+  where
+    go : (b : Bool) → is_empty (cond b [ 0x3C2 ] (to_lowercase c)) ≡ false
+    go true = refl
+    go false = lowercase_some c
+lowered_some (c ∷ d ∷ rest) _ = some_before (to_lowercase c) (lowered (d ∷ rest)) (lowercase_some c)
+
+lowered_word : (c : ℕ) (rest : List ℕ) → all (good settles_low) (c ∷ rest) ≡ true →
+    (is_word (lowered (c ∷ rest)) ≡ true) × (lowered (lowered (c ∷ rest)) ≡ lowered (c ∷ rest))
+lowered_word c rest fine =
+    let stays = lowered_stays (c ∷ rest) fine in
+      ((λ i. not (lowered_some (c ∷ rest) refl i) && low_unbroken Kind.Uncased (lowered (c ∷ rest)) stays i),
+      lowered_same (lowered (c ∷ rest)) stays)
+
+-- ---- Uppercase
+
+uppered_stays : (word : List ℕ) → all (good settles_up) word ≡ true → all stays_up (uppered word) ≡ true
+uppered_stays [] _ = refl
+uppered_stays (c ∷ rest) fine =
+    all_both stays_up (to_uppercase c) (uppered rest) (grind_qf only fine) (uppered_stays rest (grind_qf only fine))
+
+uppered_same : (word : List ℕ) → all stays_up word ≡ true → uppered word ≡ word
+uppered_same [] _ = refl
+uppered_same (c ∷ rest) fine =
+    let this : to_uppercase c ≡ [ c ] = just_is c (to_uppercase c) (grind_qf only fine) in
+    let later : uppered rest ≡ rest = uppered_same rest (grind_qf only fine) in
+      (λ i. this i ++ later i)
+
+still_not_low : (last now : Kind) → is_lower last ≡ false → is_lower now ≡ false →
+    is_lower (last_cased last now) ≡ false
+still_not_low last Kind.Separator _ _ = refl
+still_not_low last Kind.Uncased before _ = before
+still_not_low last Kind.Lower _ clash = clash
+still_not_low last Kind.Upper _ _ = refl
+
+first_not_low : (word : List ℕ) → all stays_up word ≡ true → is_lower (kind_of_first word) ≡ false
+first_not_low [] _ = refl
+first_not_low (c ∷ _) fine = grind_qf only fine
+
+-- Without lowercase letters, no word starts inside.
+up_unbroken : (last : Kind) (word : List ℕ) → is_lower last ≡ false → all stays_up word ≡ true →
+    unbroken last word ≡ true
+up_unbroken _ [] _ _ = refl
+up_unbroken last (c ∷ rest) before fine =
+    let letter : is_separator (kind c) ≡ false = grind_qf only fine in
+    let not_lower : is_lower (kind c) ≡ false = grind_qf only fine in
+    let others : all stays_up rest ≡ true = grind_qf only fine in
+    let after : is_lower (kind_of_first rest) ≡ false = first_not_low rest others in
+    let later : unbroken (last_cased last (kind c)) rest ≡ true =
+      up_unbroken (last_cased last (kind c)) rest (still_not_low last (kind c) before not_lower) others in
+      grind_qf only (letter, before, after, later)
+
+uppered_word : (c : ℕ) (rest : List ℕ) → all (good settles_up) (c ∷ rest) ≡ true →
+    (is_word (uppered (c ∷ rest)) ≡ true) × (uppered (uppered (c ∷ rest)) ≡ uppered (c ∷ rest))
+uppered_word c rest fine =
+    let stays = uppered_stays (c ∷ rest) fine in
+    let filled : is_empty (uppered (c ∷ rest)) ≡ false =
+      some_before (to_uppercase c) (uppered rest) (uppercase_some c) in
+      ((λ i. not (filled i) && up_unbroken Kind.Uncased (uppered (c ∷ rest)) refl stays i),
+      uppered_same (uppered (c ∷ rest)) stays)
+
+-- ---- A capital first
+
+-- The capital, and what comes with it. Only ẚ has more than the capital here: it becomes "Aʾ".
+pub one_first : (targets : List ℕ) → settles_first targets ≡ true →
+    (d : ℕ) × (more : List ℕ) × (targets ≡ d ∷ more) × (stays_first d ≡ true) × (all stays_low more ≡ true)
+one_first [] clash = absurd (cc only clash)
+one_first (d ∷ more) fine = (d, more, refl, grind_qf only fine, grind_qf only fine)
+
+pub letter_first : (d : ℕ) → stays_first d ≡ true → is_separator (kind d) ≡ false
+letter_first d fine = go (kind d) refl
+  where
+    go : (k : Kind) → kind d ≡ k → is_separator k ≡ false
+    go Kind.Separator is = absurd (grind_qf only (fine, is))
+    go Kind.Uncased _ = refl
+    go Kind.Lower _ = refl
+    go Kind.Upper _ = refl
+
+and_false : (b : Bool) → (b && false) ≡ false
+and_false true = refl
+and_false false = refl
+
+capitalized_word : (c : ℕ) (rest : List ℕ) → all (good settles_title) (c ∷ rest) ≡ true →
+    (is_word (capitalized (c ∷ rest)) ≡ true) × (capitalized (capitalized (c ∷ rest)) ≡ capitalized (c ∷ rest))
+capitalized_word c rest fine =
+    let (d, more, is, first, others) = one_first (to_uppercase c) (grind_qf only fine) in
+    let later : List ℕ = more ++ lowered rest in
+    let stays : all stays_low later ≡ true =
+      all_both stays_low more (lowered rest) others (lowered_stays rest (only_low rest (grind_qf only fine))) in
+    let whole : capitalized (c ∷ rest) ≡ d ∷ later = ap (λ it. it ++ lowered rest) is in
+    let letter = letter_first d first in
+    let word : is_word (d ∷ later) ≡ true =
+      λ i.
+        (not (letter i) && not (and_false (is_upper (kind d)) i))
+        && low_unbroken (last_cased Kind.Uncased (kind d)) later stays i in
+    let again : to_uppercase d ≡ [ d ] = just_is d (to_uppercase d) (grind_qf only first) in
+      (ap is_word whole ∙ word, ap capitalized whole ∙ (λ i. again i ++ lowered_same later stays i) ∙ sym whole)
+  where
+    only_low : (word : List ℕ) → all (good settles_title) word ≡ true → all (good settles_low) word ≡ true
+    only_low [] _ = refl
+    only_low (c ∷ word) fine = let later : all (good settles_low) word ≡ true = only_low word (grind_qf only fine) in
+      grind_qf only (fine, later)
+
+-- ---- The conversions
+
+abbrev Holds : (test : ℕ → Bool) (change : List ℕ → List ℕ) → Type 0
+Holds test change =
+    (c : ℕ) (rest : List ℕ) → all (good test) (c ∷ rest) ≡ true →
+      (is_word (change (c ∷ rest)) ≡ true) × (change (change (c ∷ rest)) ≡ change (c ∷ rest))
+
+changed_words : (test : ℕ → Bool) (change : List ℕ → List ℕ) → Holds test change → (all : List (List ℕ)) →
+    all_good test all ≡ true → (each is_word (map change all) ≡ true) × (map change (map change all) ≡ map change all)
+changed_words _ _ _ [] _ = (refl, refl)
+changed_words _ _ _ ([] ∷ _) clash = absurd (cc only clash)
+changed_words test change holds ((c ∷ word) ∷ rest) fine =
+    let (word_is, same) = holds c word (grind_qf only fine) in
+    let (others, others_same) = changed_words test change holds rest (grind_qf only fine) in
+      ((λ i. word_is i && others i), (λ i. same i ∷ others_same i))
+
+-- The words of the result are the changed words, so a second change finds nothing to do.
+twice : (separator : ℕ) (test : ℕ → Bool) (change : List ℕ → List ℕ) → is_separator (kind separator) ≡ true →
+    Holds test change → (text : List ℕ) → settled test text ≡ true →
+    joined [ separator ] (map change (words (joined [ separator ] (map change (words text)))))
+      ≡ joined [ separator ] (map change (words text))
+twice separator test change is holds text fine =
+    let (are_words, same) = changed_words test change holds (words text) (words_good test text fine) in
+      ap (λ it. joined [ separator ] (map change it)) (words_joined separator (map change (words text)) is are_words)
+      ∙ ap (joined [ separator ]) same
+
+underscore : is_separator (kind 0x5F) ≡ true
+unfolding alphanumeric_ranges
+underscore = refl
+
+hyphen : is_separator (kind 0x2D) ≡ true
+unfolding alphanumeric_ranges
+hyphen = refl
+
+space : is_separator (kind 0x20) ≡ true
+unfolding alphanumeric_ranges
+space = refl
+
+pub snake_twice : (text : List ℕ) → settled settles_low text ≡ true → snake_case (snake_case text) ≡ snake_case text
+snake_twice = twice 0x5F settles_low lowered underscore lowered_word
+
+pub kebab_twice : (text : List ℕ) → settled settles_low text ≡ true → kebab_case (kebab_case text) ≡ kebab_case text
+kebab_twice = twice 0x2D settles_low lowered hyphen lowered_word
+
+pub shouty_snake_twice : (text : List ℕ) → settled settles_up text ≡ true →
+    shouty_snake_case (shouty_snake_case text) ≡ shouty_snake_case text
+shouty_snake_twice = twice 0x5F settles_up uppered underscore uppered_word
+
+pub shouty_kebab_twice : (text : List ℕ) → settled settles_up text ≡ true →
+    shouty_kebab_case (shouty_kebab_case text) ≡ shouty_kebab_case text
+shouty_kebab_twice = twice 0x2D settles_up uppered hyphen uppered_word
+
+pub title_twice : (text : List ℕ) → settled settles_title text ≡ true → title_case (title_case text) ≡ title_case text
+title_twice = twice 0x20 settles_title capitalized space capitalized_word
+
+pub train_twice : (text : List ℕ) → settled settles_title text ≡ true → train_case (train_case text) ≡ train_case text
+train_twice = twice 0x2D settles_title capitalized hyphen capitalized_word
+
+-- ---- ASCII
+
+pub snake_ascii : (text : List ℕ) → is_ascii text → snake_case (snake_case text) ≡ snake_case text
+snake_ascii text small = snake_twice text (ascii_settles_low text small)
+
+pub kebab_ascii : (text : List ℕ) → is_ascii text → kebab_case (kebab_case text) ≡ kebab_case text
+kebab_ascii text small = kebab_twice text (ascii_settles_low text small)
+
+pub shouty_snake_ascii : (text : List ℕ) → is_ascii text →
+    shouty_snake_case (shouty_snake_case text) ≡ shouty_snake_case text
+shouty_snake_ascii text small = shouty_snake_twice text (ascii_settles_up text small)
+
+pub shouty_kebab_ascii : (text : List ℕ) → is_ascii text →
+    shouty_kebab_case (shouty_kebab_case text) ≡ shouty_kebab_case text
+shouty_kebab_ascii text small = shouty_kebab_twice text (ascii_settles_up text small)
+
+pub title_ascii : (text : List ℕ) → is_ascii text → title_case (title_case text) ≡ title_case text
+title_ascii text small = title_twice text (ascii_settles_title text small)
+
+pub train_ascii : (text : List ℕ) → is_ascii text → train_case (train_case text) ≡ train_case text
+train_ascii text small = train_twice text (ascii_settles_title text small)
+
+-- ---- The same for bytes
+
+-- `convert` stands for any of the eight. `Scalars` has its law for `scalars`.
+pub bytes_twice : (convert : List ℕ → List ℕ) (bytes : List ℕ) → AreScalars (convert (characters_of bytes)) →
+    convert (convert (characters_of bytes)) ≡ convert (characters_of bytes) →
+    on_bytes convert (on_bytes convert bytes) ≡ on_bytes convert bytes
+bytes_twice convert bytes scalars same =
+    ap (λ text. encode_all (convert text)) (characters_back (convert (characters_of bytes)) scalars)
+    ∙ ap encode_all same
+
+pub ascii_scalars : (text : List ℕ) → is_ascii text → AreScalars text
+ascii_scalars [] _ = tt
+ascii_scalars (c ∷ rest) (small, others) = (inl (omega only small), ascii_scalars rest others)

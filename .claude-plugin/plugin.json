@@ -1,0 +1,12 @@
+{
+  "name": "heck-rattle",
+  "version": "0.1.0",
+  "description": "Use heck-rattle, case conversions with a proof, for Rattle: snake_case, kebab-case, SHOUTY_SNAKE_CASE, Title Case, Train-Case, UpperCamelCase and lowerCamelCase, as the Rust crate heck gives them, for every text of Unicode.",
+  "author": {
+    "name": "jiayaoqijia",
+    "url": "https://github.com/jiayaoqijia"
+  },
+  "license": "GPL-3.0-only",
+  "homepage": "https://github.com/jiayaoqijia/heck-rattle",
+  "repository": "https://github.com/jiayaoqijia/heck-rattle"
+}

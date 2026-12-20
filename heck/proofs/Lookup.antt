@@ -1,0 +1,91 @@
+-- Copyright 2026 The unicode-ident-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- From the steps of the code to a bit of a chunk, and to the definition.
+
+from Prim.Native.Nat use bit_and, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.heck.crate.proofs.Bytes use all_bytes, chunk, chunk_bit, halves, length-halves
+from Rattle.heck.crate.proofs.Walk use agree, agree_at, none_after
+from Rattle.heck.crate.proofs.Windows use from_base, from_base-apart, from_base_is, window, window_is
+from Rattle.heck.specs.Unicode use is_in
+from Rattle.heck.specs.Lemmas.Ranges use apart
+from native.Bits use
+    bit_and-one, test_bit, test_bit-div-two-pow, test_bit-mod-two-pow, zero-test_bit
+from native.Bool use eqb
+from native.List use get_elem?, get_elem?-eq-get_or, get_or, length
+from native.Nat use mod-eq_of_lt
+from std.Bool use Bool, cond, false, not, true
+from std.List use List
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some, some_inj
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- Tests of one bit
+
+pub low_bit : (v k : ℕ) → not (eqb (bit_and (v / 2 ^ k) 1) 0) ≡ test_bit v k
+low_bit v k =
+    ap (λ n. not (eqb n 0)) (bit_and-one (v / 2 ^ k)) ∙ go (test_bit (v / 2 ^ k) 0)
+    ∙ test_bit-div-two-pow k v 0 ∙ ap (test_bit v) omega
+  where
+    go : (b : Bool) → not (eqb (cond b 1 0) 0) ≡ b
+    go true = refl
+    go false = refl
+
+-- ---- A number from a trie
+
+-- The trie has this number there, or it ends before and the number is 0.
+abbrev pub Entry : List ℕ → (k t : ℕ) → Type 0
+Entry trie k t = (get_elem? trie k ≡ some t) ⊎ ((length trie ≤ k) × (t ≡ 0))
+
+-- What the code reads: at its own place, or past the end at a place that is known to have a 0.
+pub entry : (trie : List ℕ) (k blank_at place len at t : ℕ) → get_elem? trie blank_at ≡ some 0 → place ≡ k →
+    len ≡ length trie → ((place < len) × (at ≡ place)) ⊎ ((len ≤ place) × (at ≡ blank_at)) →
+    get_elem? trie at ≡ some t → Entry trie k t
+entry trie k blank_at place len at t blank is_k is_len which is =
+    elim which [
+      | inl (_, own) ↦ inl (ap (get_elem? trie) (sym (own ∙ is_k)) ∙ is)
+      | inr (past, other) ↦
+        inr (omega only (past, is_k, is_len), some_inj.0 (sym is ∙ ap (get_elem? trie) other ∙ blank))
+    ]
+
+-- ---- The whole lookup
+
+pub says : (leaf trie : List ℕ) (ranges : List (ℕ × ℕ)) (from c t : ℕ) → all_bytes leaf ≡ true →
+    length leaf ≡ 32 * 255 → apart 0 ranges ≡ true →
+    agree (halves 255 leaf) from trie 0 (from_base 128 ranges) ≡ true → chunk (halves 255 leaf) from ≡ 0 →
+    suc from < 255 → 128 ≤ c → Entry trie (c / 8 / 64) t →
+    (suc (from + t) < 255)
+      × (test_bit (get_or leaf (32 * (from + t) + c / 8 % 64) 0) (c % 8) ≡ is_in ranges c)
+says leaf trie ranges from c t bytes size sorted agrees blank room high which =
+    let left : List (ℕ × ℕ) = from_base 128 ranges in
+    let sorted_left : apart 0 left ≡ true = from_base-apart 128 ranges sorted in
+    let count : length (halves 255 leaf) ≡ 255 = length-halves 255 leaf in
+    let inside : c % 512 < 512 = omega in
+    let byte : c % 512 / 8 ≡ c / 8 % 64 = omega in
+    let bit : c % 512 % 8 ≡ c % 8 = omega in
+    let read : (j : ℕ) → suc j < 255 →
+        test_bit (get_or leaf (32 * j + c / 8 % 64) 0) (c % 8) ≡ test_bit (chunk (halves 255 leaf) j) (c % 512) =
+      λ j below.
+        sym
+          (chunk_bit 255 leaf j (c % 512) bytes size below inside
+          ∙ λ i. test_bit (get_or leaf (32 * j + byte i) 0) (bit i)) in
+      elim which [
+        | inl is ↦
+          let found : (suc (from + t) < length (halves 255 leaf))
+              × (test_bit (chunk (halves 255 leaf) (from + t)) (c % 512)
+                ≡ is_in left (0 + 512 * (c / 8 / 64) + c % 512)) =
+            agree_at (halves 255 leaf) from trie 0 left (c / 8 / 64) t (c % 512) agrees sorted_left is inside in
+          let below : suc (from + t) < 255 = omega only (found.0, count) in
+            (below, read (from + t) below ∙ found.1 ∙ ap (is_in left) omega ∙ from_base_is 128 c ranges high)
+        | inr (past, zero_is) ↦
+          let same : from + t ≡ from = omega only zero_is in
+            (omega only (zero_is, room),
+            ap (λ j. test_bit (get_or leaf (32 * j + c / 8 % 64) 0) (c % 8)) same ∙ read from room
+            ∙ ap (λ n. test_bit n (c % 512)) blank ∙ zero-test_bit (c % 512)
+            ∙ sym (none_after (halves 255 leaf) from trie 0 left c agrees (omega only past))
+            ∙ from_base_is 128 c ranges high)
+      ]
+
+pub element : (l : List ℕ) (o place v : ℕ) → o < length l → o ≡ place → get_elem? l o ≡ some v → get_or l place 0 ≡ v
+element l o place v inside same is =
+    ap (λ n. get_or l n 0) (sym same) ∙ some_inj.0 (sym (get_elem?-eq-get_or l 0 {n = o} inside) ∙ is)

@@ -1,0 +1,146 @@
+-- Copyright 2026 The heck-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What the words of a text are, without the rule for where they start: no letter or digit is lost, moved or added, and
+-- joining words with a separator and splitting the result gives the words back.
+
+from Prim.Native.Nat use ℕ
+from Rattle.heck.specs use joined
+from Rattle.heck.specs.Unicode use is_lower, is_separator, is_upper, kind
+from Rattle.heck.specs.Words use ended, last_cased, split, starts_word, words
+from Rattle.heck.types use unicode-Kind as Kind
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- Nothing is lost
+
+abbrev pub without_separators : List ℕ → List ℕ
+without_separators [] = []
+without_separators (c ∷ rest) = cond (is_separator (kind c)) (without_separators rest) (c ∷ without_separators rest)
+
+ended_joined : (word : List ℕ) (later : List (List ℕ)) → joined [] (ended word later) ≡ word ++ joined [] later
+ended_joined [] later = refl
+ended_joined (c ∷ word) [] = sym (append-nil (c ∷ word))
+ended_joined (c ∷ word) (next ∷ rest) = ap (λ it. it ++ joined [] (next ∷ rest)) (append-nil (c ∷ word))
+
+split_joined : (word : List ℕ) (last : Kind) (text : List ℕ) →
+    joined [] (split word last text) ≡ word ++ without_separators text
+split_joined word last [] = ended_joined word []
+split_joined word last (c ∷ rest) =
+    go (is_separator (kind c)) (starts_word last c rest) (split_joined [] Kind.Uncased rest)
+      (split_joined [ c ] (kind c) rest) (split_joined (word ++ [ c ]) (last_cased last (kind c)) rest)
+  where
+    left : List ℕ
+    left = without_separators rest
+    go : (b s : Bool) → joined [] (split [] Kind.Uncased rest) ≡ left →
+        joined [] (split [ c ] (kind c) rest) ≡ c ∷ left →
+        joined [] (split (word ++ [ c ]) (last_cased last (kind c)) rest) ≡ (word ++ [ c ]) ++ left →
+        joined []
+            (cond b (ended word (split [] Kind.Uncased rest))
+              (cond s (ended word (split [ c ] (kind c) rest)) (split (word ++ [ c ]) (last_cased last (kind c)) rest)))
+          ≡ word ++ cond b left (c ∷ left)
+    go true _ between _ _ = ended_joined word (split [] Kind.Uncased rest) ∙ ap (λ it. word ++ it) between
+    go false true _ starts _ = ended_joined word (split [ c ] (kind c) rest) ∙ ap (λ it. word ++ it) starts
+    go false false _ _ goes_on = goes_on ∙ append_assoc word [ c ] left
+
+-- The words, one after the other, are the letters and digits of the text.
+pub words_have_all : (text : List ℕ) → joined [] (words text) ≡ without_separators text
+words_have_all = split_joined [] Kind.Uncased
+
+-- ---- Words that are known
+
+abbrev pub is_empty : List ℕ → Bool
+is_empty [] = true
+is_empty (_ ∷ _) = false
+
+-- No separator is in this part of a word, and no word starts in it.
+abbrev pub unbroken : (last : Kind) → List ℕ → Bool
+unbroken _ [] = true
+unbroken last (c ∷ rest) =
+    (not (is_separator (kind c)) && not (starts_word last c rest)) && unbroken (last_cased last (kind c)) rest
+
+abbrev pub is_word : List ℕ → Bool
+is_word word = not (is_empty word) && unbroken Kind.Uncased word
+
+abbrev pub each : (List ℕ → Bool) → List (List ℕ) → Bool
+each _ [] = true
+each test (word ∷ rest) = test word && each test rest
+
+ended_full : (word : List ℕ) (later : List (List ℕ)) → is_empty word ≡ false → ended word later ≡ word ∷ later
+ended_full [] later clash = absurd (cc only clash)
+ended_full (c ∷ word) later _ = refl
+
+separator_not_lower : (k : Kind) → is_separator k ≡ true → is_lower k ≡ false
+separator_not_lower Kind.Separator _ = refl
+separator_not_lower Kind.Uncased clash = absurd (cc only clash)
+separator_not_lower Kind.Lower clash = absurd (cc only clash)
+separator_not_lower Kind.Upper clash = absurd (cc only clash)
+
+-- A separator after a word changes nothing inside it.
+same_start : (last : Kind) (c : ℕ) (word : List ℕ) (s : ℕ) (rest : List ℕ) → is_separator (kind s) ≡ true →
+    starts_word last c (word ++ s ∷ rest) ≡ starts_word last c word
+same_start last c [] s rest is =
+    ap (λ b. is_upper (kind c) && (is_lower last || (is_upper last && b))) (separator_not_lower (kind s) is)
+same_start last c (_ ∷ _) s rest is = refl
+
+passes : (word : List ℕ) (last : Kind) (more : List ℕ) (s : ℕ) (rest : List ℕ) → is_separator (kind s) ≡ true →
+    unbroken last more ≡ true →
+    split word last (more ++ s ∷ rest) ≡ ended (word ++ more) (split [] Kind.Uncased rest)
+passes word last [] s rest is _ =
+    ap
+      (λ b.
+        cond b (ended word (split [] Kind.Uncased rest))
+          (cond (starts_word last s rest) (ended word (split [ s ] (kind s) rest))
+            (split (word ++ [ s ]) (last_cased last (kind s)) rest)))
+      is
+    ∙ ap (λ it. ended it (split [] Kind.Uncased rest)) (sym (append-nil word))
+passes word last (c ∷ more) s rest is fine =
+    let letter : is_separator (kind c) ≡ false = grind_qf only fine in
+    let goes : starts_word last c (more ++ s ∷ rest) ≡ false =
+      same_start last c more s rest is
+      ∙ (let inside : starts_word last c more ≡ false = grind_qf only fine in inside) in
+    let left = more ++ s ∷ rest in
+      ap
+        (λ b.
+          cond b (ended word (split [] Kind.Uncased left))
+            (cond (starts_word last c left) (ended word (split [ c ] (kind c) left))
+              (split (word ++ [ c ]) (last_cased last (kind c)) left)))
+        letter
+      ∙ ap
+          (λ b.
+            cond b (ended word (split [ c ] (kind c) left)) (split (word ++ [ c ]) (last_cased last (kind c)) left))
+          goes
+      ∙ passes (word ++ [ c ]) (last_cased last (kind c)) more s rest is (grind_qf only fine)
+      ∙ ap (λ it. ended it (split [] Kind.Uncased rest)) (append_assoc word [ c ] more)
+
+passes_last : (word : List ℕ) (last : Kind) (more : List ℕ) → unbroken last more ≡ true →
+    split word last more ≡ ended (word ++ more) []
+passes_last word last [] _ = ap (λ it. ended it []) (sym (append-nil word))
+passes_last word last (c ∷ more) fine =
+    let letter : is_separator (kind c) ≡ false = grind_qf only fine in
+    let goes : starts_word last c more ≡ false = grind_qf only fine in
+      ap
+        (λ b.
+          cond b (ended word (split [] Kind.Uncased more))
+            (cond (starts_word last c more) (ended word (split [ c ] (kind c) more))
+              (split (word ++ [ c ]) (last_cased last (kind c)) more)))
+        letter
+      ∙ ap
+          (λ b.
+            cond b (ended word (split [ c ] (kind c) more)) (split (word ++ [ c ]) (last_cased last (kind c)) more))
+          goes
+      ∙ passes_last (word ++ [ c ]) (last_cased last (kind c)) more (grind_qf only fine)
+      ∙ ap (λ it. ended it []) (append_assoc word [ c ] more)
+
+-- Words that are joined with a separator are found again.
+pub words_joined : (s : ℕ) (all : List (List ℕ)) → is_separator (kind s) ≡ true → each is_word all ≡ true →
+    words (joined [ s ] all) ≡ all
+words_joined s [] _ _ = refl
+words_joined s (word ∷ []) _ fine =
+    passes_last [] Kind.Uncased word (grind_qf only fine) ∙ ended_full word [] (grind_qf only fine)
+words_joined s (word ∷ next ∷ rest) is fine =
+    ap words (append_assoc word [ s ] (joined [ s ] (next ∷ rest)))
+    ∙ passes [] Kind.Uncased word s (joined [ s ] (next ∷ rest)) is (grind_qf only fine)
+    ∙ ended_full word (words (joined [ s ] (next ∷ rest))) (grind_qf only fine)
+    ∙ ap (λ it. word ∷ it) (words_joined s (next ∷ rest) is (grind_qf only fine))

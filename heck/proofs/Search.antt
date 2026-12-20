@@ -1,0 +1,253 @@
+-- Copyright 2026 The heck-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Only one run can have the character: the last that doesn't start after it.
+
+from Prim.Native.Nat use bit_and, bit_or, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.heck.specs.Packed use Fine, in_order, long_unpacked, rising, trimmed, unpacked
+from Rattle.heck.specs.Unicode use in_long, in_runs
+from Rattle.heck.crate.proofs.Lookup use element
+from native.Bits use bit_and-two-pow-sub-one, mul-two-pow-bit_or
+from native.Bool use eqb, leb
+from native.List use get_elem?, get_or, length
+from std.Bool use cond, false, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some, some_inj
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- The end that the search found, as seen from the rest of the list.
+next_end : (first : ℕ) (rest : List ℕ) (place key : ℕ) →
+    (suc place + 1 ≡ suc (length rest)) ⊎ (key < get_or (first ∷ rest) (suc place + 1) 0) →
+    (place + 1 ≡ length rest) ⊎ (key < get_or rest (place + 1) 0)
+next_end first rest place key to =
+    let same : suc place + 1 ≡ suc (place + 1) = omega in
+      elim to [
+        | inl last ↦ inl (omega only last)
+        | inr less ↦ inr (subst (λ n. key < get_or (first ∷ rest) n 0) same less)
+      ]
+
+-- ---- Keys that rise
+
+rises : (bound place : ℕ) (keys : List ℕ) → rising bound keys ≡ true → place < length keys →
+    bound ≤ get_or keys place 0
+rises _ _ [] _ inside = absurd omega
+rises bound zero (key ∷ keys) fine _ = grind_qf only fine
+rises bound (suc place) (key ∷ keys) fine inside =
+    let later : key + 1 ≤ get_or keys place 0 = rises (key + 1) place keys (grind_qf only fine) omega in
+      grind_qf only (later, fine)
+
+pub rises_between : (bound i j : ℕ) (keys : List ℕ) → rising bound keys ≡ true → i ≤ j → j < length keys →
+    get_or keys i 0 ≤ get_or keys j 0
+rises_between _ _ _ [] _ _ inside = absurd omega
+rises_between _ zero zero (key ∷ keys) _ _ _ = omega
+rises_between _ (suc _) zero (key ∷ keys) _ order _ = absurd omega
+rises_between _ zero (suc j) (key ∷ keys) fine _ inside =
+    omega only (rises (key + 1) j keys (grind_qf only fine) omega)
+rises_between _ (suc i) (suc j) (key ∷ keys) fine order inside =
+    rises_between (key + 1) i j keys (grind_qf only fine) omega omega
+
+-- ---- Runs
+
+-- What one packed run gives for a character.
+abbrev pub by_run : (run target c : ℕ) → Option ℕ
+by_run run target c =
+    cond (leb (run / 512) c && leb c (run / 512 + run % 256) && eqb ((c - run / 512) % (1 + run / 256 % 2)) 0)
+      (some (target + (c - run / 512))) none
+
+none_before : (bound c : ℕ) (runs targets : List ℕ) → in_order bound (unpacked runs targets) ≡ true → c < bound →
+    in_runs (unpacked runs targets) c ≡ none
+none_before _ _ [] _ _ _ = refl
+none_before _ _ (_ ∷ _) [] _ _ = refl
+none_before bound c (run ∷ runs) (target ∷ targets) fine below =
+    let later : in_runs (unpacked runs targets) c ≡ none =
+      none_before (run / 512 + run % 256 + 1) c runs targets (grind_qf only fine) (grind_qf only (fine, below)) in
+    let starts_later : leb (run / 512) c ≡ false = grind_qf only (fine, below) in
+      ap
+        (λ b.
+          cond (b && leb c (run / 512 + run % 256) && eqb ((c - run / 512) % (1 + run / 256 % 2)) 0)
+            (some (target + (c - run / 512))) (in_runs (unpacked runs targets) c))
+        starts_later
+      ∙ later
+
+starts_after : (bound place : ℕ) (runs targets : List ℕ) → in_order bound (unpacked runs targets) ≡ true →
+    length targets ≡ length runs → place < length runs → bound ≤ get_or runs place 0 / 512
+starts_after _ _ [] _ _ _ inside = absurd omega
+starts_after _ _ (_ ∷ _) [] _ size _ = absurd omega
+starts_after bound zero (run ∷ runs) (target ∷ targets) fine _ _ = grind_qf only fine
+starts_after bound (suc place) (run ∷ runs) (target ∷ targets) fine size inside =
+    let later : run / 512 + run % 256 + 1 ≤ get_or runs place 0 / 512 =
+      starts_after (run / 512 + run % 256 + 1) place runs targets (grind_qf only fine) omega omega in
+      grind_qf only (later, fine)
+
+pub by_place : (bound place c : ℕ) (runs targets : List ℕ) → in_order bound (unpacked runs targets) ≡ true →
+    length targets ≡ length runs → place < length runs →
+    (place ≡ 0) ⊎ (get_or runs place 0 ≤ c * 512 + 511) →
+    (place + 1 ≡ length runs) ⊎ (c * 512 + 511 < get_or runs (place + 1) 0) →
+    in_runs (unpacked runs targets) c ≡ by_run (get_or runs place 0) (get_or targets place 0) c
+by_place _ _ _ [] _ _ _ inside _ _ = absurd omega
+by_place _ _ _ (_ ∷ _) [] _ size _ _ _ = absurd omega
+by_place bound zero c (run ∷ runs) (target ∷ targets) fine size _ _ to =
+    ap
+      (λ it.
+        cond (leb (run / 512) c && leb c (run / 512 + run % 256) && eqb ((c - run / 512) % (1 + run / 256 % 2)) 0)
+          (some (target + (c - run / 512))) it)
+      (nothing runs targets (grind_qf only fine) omega to)
+  where
+    nothing : (runs targets : List ℕ) → in_order (run / 512 + run % 256 + 1) (unpacked runs targets) ≡ true →
+        length targets ≡ length runs →
+        (1 ≡ suc (length runs)) ⊎ (c * 512 + 511 < get_or runs 0 0) →
+        in_runs (unpacked runs targets) c ≡ none
+    nothing [] _ _ _ _ = refl
+    nothing (_ ∷ _) [] _ size _ = absurd omega
+    nothing (next ∷ runs) (target ∷ targets) fine _ to =
+        let below : c < next / 512 = omega only to in
+          none_before (next / 512) c (next ∷ runs) (target ∷ targets) (grind_qf only fine) below
+by_place bound (suc place) c (run ∷ runs) (target ∷ targets) fine size inside from to =
+    let later : in_order (run / 512 + run % 256 + 1) (unpacked runs targets) ≡ true = grind_qf only fine in
+    let starts : run / 512 + run % 256 + 1 ≤ get_or runs place 0 / 512 =
+      starts_after (run / 512 + run % 256 + 1) place runs targets later omega omega in
+    let own : get_or runs place 0 ≤ c * 512 + 511 = grind_qf only from in
+    let past : (leb (run / 512) c && leb c (run / 512 + run % 256)) ≡ false = grind_qf only (starts, own) in
+      ap
+        (λ b.
+          cond (b && eqb ((c - run / 512) % (1 + run / 256 % 2)) 0) (some (target + (c - run / 512)))
+            (in_runs (unpacked runs targets) c))
+        past
+      ∙ by_place (run / 512 + run % 256 + 1) place c runs targets later omega omega (inr own)
+          (next_end run runs place (c * 512 + 511) to)
+
+-- The same from what the code finds at that place.
+pub at_place : (place c run : ℕ) (runs targets : List ℕ) → Fine runs targets → c < 0x11_0000 →
+    place < length runs → (place ≡ 0) ⊎ (get_or runs place 0 ≤ bit_or (c * 2 ^ 9 % 2 ^ 32) 511) →
+    (place + 1 ≡ length runs) ⊎ (bit_or (c * 2 ^ 9 % 2 ^ 32) 511 < get_or runs (place + 1) 0) →
+    get_elem? runs place ≡ some run → in_runs (unpacked runs targets) c ≡ by_run run (get_or targets place 0) c
+at_place place c run runs targets (size, _, _, ordered) small inside from to is =
+    let key : bit_or (c * 2 ^ 9 % 2 ^ 32) 511 ≡ c * 512 + 511 =
+      ap (λ n. bit_or n 511) (let same : c * 2 ^ 9 % 2 ^ 32 ≡ c * 2 ^ 9 = omega in same)
+      ∙ mul-two-pow-bit_or 9 c 511 omega in
+      by_place 0 place c runs targets ordered size inside
+        (elim from [ inl first ↦ inl first | inr less ↦ inr (omega only (less, key)) ])
+        (elim to [ inl last ↦ inl last | inr less ↦ inr (omega only (less, key)) ])
+      ∙ ap (λ r. by_run r (get_or targets place 0) c) (element runs place place run inside refl is)
+
+low : (n : ℕ) → bit_and n 1 ≡ n % 2
+low n = bit_and-two-pow-sub-one 1 n
+
+pub not_yet : (run target c : ℕ) → c < run / 2 ^ 9 → by_run run target c ≡ none
+not_yet run target c less = grind_qf only less
+
+pub not_in : (run target c : ℕ) →
+    (run % 256 < c - run / 2 ^ 9) ⊎ (¬ (bit_and (run / 2 ^ 8) 1 ≡ 0) × ¬ ((c - run / 2 ^ 9) % 2 ≡ 0)) →
+    by_run run target c ≡ none
+not_in run target c (inl past) =
+    let after : leb c (run / 512 + run % 256) ≡ false = grind_qf only past in
+      ap
+        (λ b.
+          cond (leb (run / 512) c && b && eqb ((c - run / 512) % (1 + run / 256 % 2)) 0)
+            (some (target + (c - run / 512))) none)
+        after
+      ∙ grind_qf
+not_in run target c (inr (alternate, odd)) =
+    let set : ¬ (run / 256 % 2 ≡ 0) = λ unset. alternate (low (run / 2 ^ 8) ∙ unset) in
+    let step : 1 + run / 256 % 2 ≡ 2 = omega only set in
+    let other : eqb ((c - run / 512) % (1 + run / 256 % 2)) 0 ≡ false =
+      ap (λ n. eqb ((c - run / 512) % n) 0) step ∙ grind_qf only odd in
+      ap
+        (λ b. cond (leb (run / 512) c && leb c (run / 512 + run % 256) && b) (some (target + (c - run / 512))) none)
+        other
+      ∙ grind_qf
+
+pub is_there : (run target c : ℕ) → run / 2 ^ 9 ≤ c → c - run / 2 ^ 9 ≤ run % 256 →
+    (bit_and (run / 2 ^ 8) 1 ≡ 0) ⊎ ((c - run / 2 ^ 9) % 2 ≡ 0) →
+    by_run run target c ≡ some (target + (c - run / 2 ^ 9))
+is_there run target c after inside which =
+    let in_front : leb (run / 512) c ≡ true = grind_qf only after in
+    let before_end : leb c (run / 512 + run % 256) ≡ true = grind_qf only (after, inside) in
+    let on_step : eqb ((c - run / 512) % (1 + run / 256 % 2)) 0 ≡ true =
+      go (1 + run / 256 % 2)
+        (elim which [ inl all ↦ inl (omega only (sym (low (run / 2 ^ 8)) ∙ all)) | inr even ↦ inr (omega, even) ]) in
+      (λ i. cond (in_front i && before_end i && on_step i) (some (target + (c - run / 512))) none)
+  where
+    go : (step : ℕ) → (step ≡ 1) ⊎ (((step ≡ 1) ⊎ (step ≡ 2)) × ((c - run / 2 ^ 9) % 2 ≡ 0)) →
+        eqb ((c - run / 512) % step) 0 ≡ true
+    go step (inl one) = ap (λ n. eqb ((c - run / 512) % n) 0) one ∙ grind_qf
+    go step (inr (inl one, _)) = ap (λ n. eqb ((c - run / 512) % n) 0) one ∙ grind_qf
+    go step (inr (inr two, even)) = ap (λ n. eqb ((c - run / 512) % n) 0) two ∙ grind_qf only even
+
+-- ---- The characters that become several
+
+long_before : (bound c : ℕ) (keys : List ℕ) (targets : List (List ℕ)) → rising bound keys ≡ true → c < bound →
+    in_long (long_unpacked keys targets) c ≡ [ c ]
+long_before _ _ [] _ _ _ = refl
+long_before _ _ (_ ∷ _) [] _ _ = refl
+long_before bound c (key ∷ keys) (own ∷ targets) fine below =
+    let later : in_long (long_unpacked keys targets) c ≡ [ c ] =
+      long_before (key + 1) c keys targets (grind_qf only fine) (grind_qf only (fine, below)) in
+    let other : eqb c key ≡ false = grind_qf only (fine, below) in
+      ap (λ b. cond b (trimmed own) (in_long (long_unpacked keys targets) c)) other ∙ later
+
+pub long_place : (bound place c : ℕ) (keys : List ℕ) (targets : List (List ℕ)) → rising bound keys ≡ true →
+    length targets ≡ length keys → place < length keys → (place ≡ 0) ⊎ (get_or keys place 0 ≤ c) →
+    (place + 1 ≡ length keys) ⊎ (c < get_or keys (place + 1) 0) →
+    in_long (long_unpacked keys targets) c
+      ≡ cond (eqb c (get_or keys place 0)) (trimmed (get_or targets place [])) [ c ]
+long_place _ _ _ [] _ _ _ inside _ _ = absurd omega
+long_place _ _ _ (_ ∷ _) [] _ size _ _ _ = absurd omega
+long_place bound zero c (key ∷ keys) (own ∷ targets) fine size _ _ to =
+    ap (λ it. cond (eqb c key) (trimmed own) it) (alone keys targets (grind_qf only fine) to)
+  where
+    alone : (keys : List ℕ) (targets : List (List ℕ)) → rising (key + 1) keys ≡ true →
+        (1 ≡ suc (length keys)) ⊎ (c < get_or keys 0 0) → in_long (long_unpacked keys targets) c ≡ [ c ]
+    alone [] _ _ _ = refl
+    alone (_ ∷ _) [] _ _ = refl
+    alone (next ∷ keys) (own ∷ targets) fine to =
+        let below : c < next = omega only to in
+          long_before next c (next ∷ keys) (own ∷ targets) (grind_qf only fine) below
+long_place bound (suc place) c (key ∷ keys) (own ∷ targets) fine size inside from to =
+    let later : rising (key + 1) keys ≡ true = grind_qf only fine in
+    let starts : key + 1 ≤ get_or keys place 0 = rises (key + 1) place keys later omega in
+    let at : get_or keys place 0 ≤ c = grind_qf only from in
+    let other : eqb c key ≡ false = grind_qf only (starts, at) in
+      ap (λ b. cond b (trimmed own) (in_long (long_unpacked keys targets) c)) other
+      ∙ long_place (key + 1) place c keys targets later omega omega (inr at) (next_end key keys place c to)
+
+three : (l : List ℕ) (a b d : ℕ) → length l ≡ 3 → get_elem? l 0 ≡ some a → get_elem? l 1 ≡ some b →
+    get_elem? l 2 ≡ some d → l ≡ [ a, b, d ]
+three (x ∷ y ∷ z ∷ []) a b d _ one two last = λ i. [ some_inj.0 one i, some_inj.0 two i, some_inj.0 last i ]
+three [] _ _ _ size _ _ _ = absurd omega
+three (_ ∷ []) _ _ _ size _ _ _ = absurd omega
+three (_ ∷ _ ∷ []) _ _ _ size _ _ _ = absurd omega
+three (_ ∷ _ ∷ _ ∷ _ ∷ _) _ _ _ size _ _ _ = absurd omega
+
+pub trimmed_three : (l : List ℕ) (a b d : ℕ) → length l ≡ 3 → get_elem? l 0 ≡ some a → get_elem? l 1 ≡ some b →
+    get_elem? l 2 ≡ some d → trimmed l ≡ cond (eqb d 0) [ a, b ] [ a, b, d ]
+trimmed_three l a b d size one two last = ap trimmed (three l a b d size one two last)
+
+-- ---- The search
+
+-- One step: it goes on from the middle if the key there isn't greater.
+abbrev pub Between : (keys : List ℕ) (key first count : ℕ) → Type 0
+Between keys key first count =
+    1 ≤ count × first + count ≤ length keys × ((first ≡ 0) ⊎ (get_or keys first 0 ≤ key))
+    × ((first + count ≡ length keys) ⊎ (key < get_or keys (first + count) 0))
+
+pub halved : (keys : List ℕ) (key first count own next : ℕ) → rising 0 keys ≡ true → Between keys key first count →
+    1 < count → get_elem? keys (first + count / 2) ≡ some own →
+    ((leb own key ≡ true) × (next ≡ first + count / 2)) ⊎ ((leb own key ≡ false) × (next ≡ first)) →
+    Between keys key next (count - count / 2)
+halved keys key first count own next order (_, fits, from, to) several is which =
+    let middle : get_or keys (first + count / 2) 0 ≡ own = element keys _ _ own omega refl is in
+      elim which [
+        | inl (up, is_next) ↦
+          let end : first + count / 2 + (count - count / 2) ≡ first + count = omega in
+            subst (λ n. Between keys key n (count - count / 2)) (sym is_next)
+              (omega, omega, inr (grind_qf only (middle, up)),
+              subst (λ n. (n ≡ length keys) ⊎ (key < get_or keys n 0)) (sym end) to)
+        | inr (down, is_next) ↦
+          let greater : key < own = grind_qf only down in
+          let later : get_or keys (first + count / 2) 0 ≤ get_or keys (first + (count - count / 2)) 0 =
+            rises_between 0 _ _ keys order omega omega in
+            subst (λ n. Between keys key n (count - count / 2)) (sym is_next)
+              (omega, omega, from, inr (omega only (greater, later, middle)))
+      ]

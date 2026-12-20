@@ -1,0 +1,57 @@
+// Copyright 2026 The heck-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+use crate::convert::{Style, convert};
+use std::fmt::{self, Display, Formatter};
+
+const STYLE: Style = Style {
+    starts_upper: true,
+    words_upper: true,
+    rest_upper: false,
+    separator: Some(' '),
+};
+
+/// In Title Case, words start with a capital, with a space between two.
+///
+/// ```
+/// use heck::ToTitleCase;
+///
+/// let sentence = "We have always lived in slums and holes in the wall.";
+/// assert_eq!(sentence.to_title_case(), "We Have Always Lived In Slums And Holes In The Wall");
+/// ```
+pub trait ToTitleCase {
+    ghost bytes: { Self → List ℕ };
+
+    fn to_title_case(self) -> String
+        ensures { result ≡ specs.on_bytes specs.title_case (bytes self) };
+}
+
+impl ToTitleCase for &str {
+    ghost bytes = { λ it. it.now };
+
+    fn to_title_case(self) -> String {
+        convert(self, STYLE)
+    }
+}
+
+/// Its `Display` writes the text in title case.
+///
+/// ```
+/// use heck::AsTitleCase;
+///
+/// let sentence = "We have always lived in slums and holes in the wall.";
+/// assert_eq!(format!("{}", AsTitleCase(sentence)), "We Have Always Lived In Slums And Holes In The Wall");
+/// ```
+#[derive(Drop)]
+pub struct AsTitleCase<T: AsRef<str>>(pub T);
+
+impl<T: AsRef<str>> Display for AsTitleCase<T> {
+    ghost shows = {
+        λ it. Some λ written.
+          (text : List ℕ) × T-AsStr.as_ref_gives it.field-0 text × (written ≡ specs.on_bytes specs.title_case text)
+    };
+
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.write_str(convert(self.0.as_ref(), STYLE).as_str())
+    }
+}

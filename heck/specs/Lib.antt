@@ -1,0 +1,85 @@
+-- Copyright 2026 The heck-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What each conversion gives: the text is split into words, each word is put in a case, and they are joined.
+-- A word and a text are lists of characters here, and a character is its number.
+
+pub mod Tables
+pub mod Unicode
+pub mod Words
+pub mod Lemmas
+
+-- For the contracts of private functions.
+pub mod Steps
+pub mod Packed
+
+from Prim.Native.Nat use ℕ
+from Rattle.core.specs.Text.Characters use characters_of
+pub use Rattle.core.specs.Text.Utf8 as utf8
+pub use Rattle.heck.specs.Tables as tables
+pub use Rattle.heck.specs.Packed as packed
+pub use Rattle.heck.specs.Steps as steps
+pub use Rattle.heck.specs.Unicode as unicode
+from Rattle.heck.specs.Unicode use to_lowercase, to_uppercase
+pub use Rattle.heck.specs.Words as words
+from Rattle.heck.specs.Words use words as words_of
+from native.Bool use eqb
+from std.Bool use cond
+from std.List use List, [], map, ◌++◌, ◌∷◌
+
+-- ---- The case of a word
+
+abbrev pub uppered : List ℕ → List ℕ
+uppered [] = []
+uppered (c ∷ rest) = to_uppercase c ++ uppered rest
+
+-- Greek has a second lowercase sigma, ς, for the end of a word. The other lowercase of Σ is σ.
+abbrev pub lowered : List ℕ → List ℕ
+lowered [] = []
+lowered (c ∷ []) = cond (eqb c 0x3A3) [ 0x3C2 ] (to_lowercase c)
+lowered (c ∷ d ∷ rest) = to_lowercase c ++ lowered (d ∷ rest)
+
+abbrev pub capitalized : List ℕ → List ℕ
+capitalized [] = []
+capitalized (c ∷ rest) = to_uppercase c ++ lowered rest
+
+-- ---- The conversions
+
+abbrev pub joined : (separator : List ℕ) → List (List ℕ) → List ℕ
+joined _ [] = []
+joined _ (word ∷ []) = word
+joined separator (word ∷ next ∷ rest) = word ++ separator ++ joined separator (next ∷ rest)
+
+-- 0x5F is '_', 0x2D is '-' and 0x20 is the space.
+abbrev pub snake_case : List ℕ → List ℕ
+snake_case text = joined [ 0x5F ] (map lowered (words_of text))
+
+abbrev pub kebab_case : List ℕ → List ℕ
+kebab_case text = joined [ 0x2D ] (map lowered (words_of text))
+
+abbrev pub shouty_snake_case : List ℕ → List ℕ
+shouty_snake_case text = joined [ 0x5F ] (map uppered (words_of text))
+
+abbrev pub shouty_kebab_case : List ℕ → List ℕ
+shouty_kebab_case text = joined [ 0x2D ] (map uppered (words_of text))
+
+abbrev pub title_case : List ℕ → List ℕ
+title_case text = joined [ 0x20 ] (map capitalized (words_of text))
+
+abbrev pub train_case : List ℕ → List ℕ
+train_case text = joined [ 0x2D ] (map capitalized (words_of text))
+
+abbrev pub upper_camel_case : List ℕ → List ℕ
+upper_camel_case text = joined [] (map capitalized (words_of text))
+
+abbrev pub first_lowered : List (List ℕ) → List (List ℕ)
+first_lowered [] = []
+first_lowered (word ∷ rest) = lowered word ∷ map capitalized rest
+
+abbrev pub lower_camel_case : List ℕ → List ℕ
+lower_camel_case text = joined [] (first_lowered (words_of text))
+
+-- ---- The same for a `str`, which is the bytes of its characters in UTF-8
+
+abbrev pub on_bytes : (List ℕ → List ℕ) → List ℕ → List ℕ
+on_bytes convert bytes = utf8.encode_all (convert (characters_of bytes))

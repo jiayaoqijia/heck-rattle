@@ -1,0 +1,49 @@
+-- Copyright 2026 The heck-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- For the contracts of private functions. A reader can skip these.
+
+from Prim.Native.Nat use ℕ
+pub from Rattle.core.specs.Text.Characters use characters_of
+from Rattle.heck.specs.Unicode use is_lower, is_separator, is_upper, kind, to_lowercase, to_uppercase
+from Rattle.heck.specs.Words use kind_of_first, last_cased, starts_word
+from Rattle.heck.types use convert-Style as Style, unicode-Kind as Kind
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+
+-- One character of a word. `final` says whether it is the last one.
+abbrev pub one : (upper final : Bool) → ℕ → List ℕ
+one true _ c = to_uppercase c
+one false final c = cond (final && eqb c 0x3A3) [ 0x3C2 ] (to_lowercase c)
+
+-- Whether a word ends before this text. `last` is the kind of the last letter with a case in the word.
+abbrev pub ends : (last : Kind) → List ℕ → Bool
+ends last [] = true
+ends last (c ∷ rest) = is_separator (kind c) || starts_word last c rest
+
+abbrev pub starts_by : (last own after : Kind) → Bool
+starts_by last own after = is_upper own && (is_lower last || (is_upper last && is_lower after))
+
+abbrev pub ends_after_upper : (after : Kind) → (rest : List ℕ) → Bool
+ends_after_upper after rest = is_separator after || starts_by Kind.Upper after (kind_of_first rest)
+
+abbrev pub between : Option ℕ → List ℕ
+between none = []
+between (some c) = [ c ]
+
+-- What the pass still writes. `started` says whether there was a word, and `in_word` whether one goes on.
+abbrev pub writes : Style → (started in_word : Bool) (last : Kind) (text : List ℕ) → List ℕ
+writes _ _ _ _ [] = []
+writes style started in_word last (c ∷ rest) =
+    let now = last_cased last (kind c) in
+    let final = ends now rest in
+    cond (is_separator (kind c)) (writes style started false Kind.Uncased rest) (
+      cond (not in_word || starts_word last c rest)
+        (cond started (between style.separator) [] ++ one (cond started style.words_upper style.starts_upper) final c
+          ++ writes style true true now rest)
+        (one style.rest_upper final c ++ writes style started true now rest))
+
+abbrev pub converted : Style → List ℕ → List ℕ
+converted style = writes style false false Kind.Uncased

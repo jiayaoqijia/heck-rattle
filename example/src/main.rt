@@ -1,0 +1,44 @@
+// Copyright 2026 The heck-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Writes a structure with the names of its fields in snake case, and proves that the text is the one of the
+//! definition. Then it converts a name twice, and proves that the second time changed nothing.
+
+#![targets("x86_64-linux")]
+
+use heck::{AsKebabCase, AsTitleCase, ToLowerCamelCase, ToShoutySnakeCase, ToSnakeCase, ToUpperCamelCase};
+
+ghost { from Rattle.core.specs.Text.Characters use characters_of };
+ghost { from Rattle.heck.specs use on_bytes, snake_case, upper_camel_case };
+ghost { from Rattle.heck.specs.Lemmas.Settled use is_ascii };
+ghost { from std.List use map };
+
+/// One name per line, each in snake case.
+#[total]
+pub fn fields(names: &[&str]) -> String
+    ensures { result ≡ specs.lines (map (λ name. name.now) names.now) }
+{
+    let mut out = String::new();
+    for name in names {
+        out.push_str(name.to_snake_case().as_str());
+        out.push('\n');
+    }
+    out
+}
+
+/// The name in snake case, converted twice. The contract says that once is enough for ASCII.
+#[total]
+pub fn twice(name: &str) -> String
+    requires { is_ascii (characters_of name.now) }
+    ensures { result ≡ on_bytes snake_case name.now }
+{
+    name.to_snake_case().as_str().to_snake_case()
+}
+
+#[unconfined]
+fn main() {
+    print!("{}", fields(&["XMLHttpRequest", "userAgent", "Content-Type", "ΟΔΟΣ"]));
+    println!("{}", twice("maxRetryCount"));
+    println!("{} {}", "user_agent".to_upper_camel_case(), "user_agent".to_lower_camel_case());
+    println!("{} {} {}", AsKebabCase("userAgent"), AsTitleCase("userAgent"), "userAgent".to_shouty_snake_case());
+}

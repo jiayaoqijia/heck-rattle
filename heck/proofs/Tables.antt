@@ -1,0 +1,163 @@
+-- Copyright 2026 The heck-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The tables of the code say what the lists of the definition say. The proof checker computes both, 512 characters at a
+-- time for the kinds.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Tables {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.heck.crate.contracts {𝓁} use
+    tables-ALPHANUMERIC-value, tables-ASCII-value, tables-LEAF-value, tables-LONG_UPPERCASE-value,
+    tables-LONG_UPPERCASE_TARGETS-value, tables-LOWERCASE-value, tables-TO_LOWERCASE_RUNS-value,
+    tables-TO_LOWERCASE_TARGETS-value, tables-TO_UPPERCASE_RUNS-value, tables-TO_UPPERCASE_TARGETS-value,
+    tables-UPPERCASE-value
+from Rattle.heck.crate.proofs.Bytes use all_bytes, chunk, halves
+from Rattle.heck.crate.proofs.Lookup use Entry, says
+from Rattle.heck.crate.proofs.Search use long_place
+from Rattle.heck.crate.proofs.Walk use agree
+from Rattle.heck.crate.proofs.Windows use from_base
+from Rattle.heck.specs.Lemmas.Ascii use alike, alike_is, ascii_kind, every, every_is, kind_in_ascii
+from Rattle.heck.specs.Lemmas.Ranges use alphanumeric_apart, lowercase_apart, uppercase_apart
+from Rattle.heck.specs.Packed use Fine, long_unpacked, rising, trimmed, unpacked
+from Rattle.heck.specs.Tables use
+    alphanumeric_ranges, lowercase_ranges, to_lowercase_long, to_lowercase_runs, to_uppercase_long, to_uppercase_runs,
+    uppercase_ranges
+from Rattle.heck.specs.Unicode use in_long, in_runs, is_in, kind, other_case, to_lowercase, to_uppercase
+from Rattle.heck.types use unicode-Kind as Kind
+from native.Bits use test_bit
+from native.List use get_or, length
+from native.Bool use eqb
+from std.Bool use cond, true
+from std.List use [], ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- Kinds
+
+ascii_table : every 128 (λ c. alike (get_or tables-ASCII-value c Kind.Separator) (ascii_kind c)) ≡ true
+ascii_table = refl
+
+pub ascii_says : (c : ℕ) → c < 128 → get_or tables-ASCII-value c Kind.Separator ≡ kind c
+ascii_says c small =
+    alike_is (get_or tables-ASCII-value c Kind.Separator) (ascii_kind c)
+      (every_is 128 (λ c. alike (get_or tables-ASCII-value c Kind.Separator) (ascii_kind c)) c ascii_table small)
+    ∙ sym (kind_in_ascii c small)
+
+leaf_bytes : all_bytes tables-LEAF-value ≡ true
+leaf_bytes = refl
+
+alphanumeric_agrees :
+    agree (halves 255 tables-LEAF-value) 0 tables-ALPHANUMERIC-value 0 (from_base 128 alphanumeric_ranges) ≡ true
+unfolding alphanumeric_ranges
+alphanumeric_agrees = refl
+
+lowercase_agrees :
+    agree (halves 255 tables-LEAF-value) 166 tables-LOWERCASE-value 0 (from_base 128 lowercase_ranges) ≡ true
+unfolding lowercase_ranges
+lowercase_agrees = refl
+
+uppercase_agrees :
+    agree (halves 255 tables-LEAF-value) 214 tables-UPPERCASE-value 0 (from_base 128 uppercase_ranges) ≡ true
+unfolding uppercase_ranges
+uppercase_agrees = refl
+
+-- Past the end of its trie, the code takes the first chunk of a property. Nothing is set there.
+alphanumeric_blank : chunk (halves 255 tables-LEAF-value) 0 ≡ 0
+alphanumeric_blank = refl
+
+lowercase_blank : chunk (halves 255 tables-LEAF-value) 166 ≡ 0
+lowercase_blank = refl
+
+uppercase_blank : chunk (halves 255 tables-LEAF-value) 214 ≡ 0
+uppercase_blank = refl
+
+pub alphanumeric_says : (c t : ℕ) → 128 ≤ c → Entry tables-ALPHANUMERIC-value (c / 8 / 64) t →
+    (suc (0 + t) < 255)
+      × (test_bit (get_or tables-LEAF-value (32 * (0 + t) + c / 8 % 64) 0) (c % 8) ≡ is_in alphanumeric_ranges c)
+alphanumeric_says c t =
+    says tables-LEAF-value tables-ALPHANUMERIC-value alphanumeric_ranges 0 c t leaf_bytes refl alphanumeric_apart
+      alphanumeric_agrees alphanumeric_blank omega
+
+pub lowercase_says : (c t : ℕ) → 128 ≤ c → Entry tables-LOWERCASE-value (c / 8 / 64) t →
+    (suc (166 + t) < 255)
+      × (test_bit (get_or tables-LEAF-value (32 * (166 + t) + c / 8 % 64) 0) (c % 8) ≡ is_in lowercase_ranges c)
+lowercase_says c t =
+    says tables-LEAF-value tables-LOWERCASE-value lowercase_ranges 166 c t leaf_bytes refl lowercase_apart
+      lowercase_agrees lowercase_blank omega
+
+pub uppercase_says : (c t : ℕ) → 128 ≤ c → Entry tables-UPPERCASE-value (c / 8 / 64) t →
+    (suc (214 + t) < 255)
+      × (test_bit (get_or tables-LEAF-value (32 * (214 + t) + c / 8 % 64) 0) (c % 8) ≡ is_in uppercase_ranges c)
+uppercase_says c t =
+    says tables-LEAF-value tables-UPPERCASE-value uppercase_ranges 214 c t leaf_bytes refl uppercase_apart
+      uppercase_agrees uppercase_blank omega
+
+-- ---- The other case
+
+pub lowercase_runs : unpacked tables-TO_LOWERCASE_RUNS-value tables-TO_LOWERCASE_TARGETS-value ≡ to_lowercase_runs
+unfolding to_lowercase_runs
+lowercase_runs = refl
+
+pub uppercase_runs : unpacked tables-TO_UPPERCASE_RUNS-value tables-TO_UPPERCASE_TARGETS-value ≡ to_uppercase_runs
+unfolding to_uppercase_runs
+uppercase_runs = refl
+
+pub long_rising : rising 0 tables-LONG_UPPERCASE-value ≡ true
+long_rising = refl
+
+pub long_length : length tables-LONG_UPPERCASE_TARGETS-value ≡ length tables-LONG_UPPERCASE-value
+long_length = refl
+
+pub long_list : long_unpacked tables-LONG_UPPERCASE-value tables-LONG_UPPERCASE_TARGETS-value ≡ to_uppercase_long
+unfolding to_uppercase_long
+long_list = refl
+
+-- ---- What follows for a character
+
+pub dotted : to_lowercase 0x130 ≡ [ 0x69, 0x307 ]
+unfolding to_lowercase_runs to_lowercase_long
+dotted = refl
+
+only_dotted : (c : ℕ) → ¬ (c ≡ 0x130) → in_long to_lowercase_long c ≡ [ c ]
+unfolding to_lowercase_long
+only_dotted c other = grind_qf only other
+
+pub lowercase_found : (c one : ℕ) (found : Option ℕ) → ¬ (c ≡ 0x130) →
+    found ≡ in_runs (unpacked tables-TO_LOWERCASE_RUNS-value tables-TO_LOWERCASE_TARGETS-value) c →
+    one ≡ elim found [ some target ↦ target | none ↦ c ] → to_lowercase c ≡ [ one ]
+lowercase_found c one found other is_found is_one =
+    ap (λ runs. other_case runs to_lowercase_long c) (sym lowercase_runs)
+    ∙ ap (λ it. elim it [ some target ↦ [ target ] | none ↦ in_long to_lowercase_long c ]) (sym is_found)
+    ∙ go found is_one
+  where
+    long : in_long to_lowercase_long c ≡ [ c ]
+    long = only_dotted c other
+    go : (found : Option ℕ) → one ≡ elim found [ some target ↦ target | none ↦ c ] →
+        elim found [ some target ↦ [ target ] | none ↦ in_long to_lowercase_long c ] ≡ [ one ]
+    go (some target) is = ap (λ it. [ it ]) (sym is)
+    go none is = long ∙ ap (λ it. [ it ]) (sym is)
+
+pub uppercase_found : (c target : ℕ) →
+    in_runs (unpacked tables-TO_UPPERCASE_RUNS-value tables-TO_UPPERCASE_TARGETS-value) c ≡ some target →
+    to_uppercase c ≡ [ target ]
+uppercase_found c target found =
+    ap (λ runs. other_case runs to_uppercase_long c) (sym uppercase_runs)
+    ∙ ap (λ it. elim it [ some target ↦ [ target ] | none ↦ in_long to_uppercase_long c ]) found
+
+pub uppercase_long : (c place : ℕ) →
+    in_runs (unpacked tables-TO_UPPERCASE_RUNS-value tables-TO_UPPERCASE_TARGETS-value) c ≡ none →
+    place < length tables-LONG_UPPERCASE-value →
+    (place ≡ 0) ⊎ (get_or tables-LONG_UPPERCASE-value place 0 ≤ c) →
+    (place + 1 ≡ length tables-LONG_UPPERCASE-value) ⊎ (c < get_or tables-LONG_UPPERCASE-value (place + 1) 0) →
+    to_uppercase c
+      ≡ cond (eqb c (get_or tables-LONG_UPPERCASE-value place 0))
+          (trimmed (get_or tables-LONG_UPPERCASE_TARGETS-value place [])) [ c ]
+uppercase_long c place missing inside from to =
+    ap (λ runs. other_case runs to_uppercase_long c) (sym uppercase_runs)
+    ∙ ap (λ it. elim it [ some target ↦ [ target ] | none ↦ in_long to_uppercase_long c ]) missing
+    ∙ ap (λ long. in_long long c) (sym long_list)
+    ∙ long_place 0 place c tables-LONG_UPPERCASE-value tables-LONG_UPPERCASE_TARGETS-value long_rising long_length
+        inside from to

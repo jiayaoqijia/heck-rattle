@@ -1,0 +1,59 @@
+// Copyright 2026 The heck-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+use crate::convert::{Style, convert};
+use std::fmt::{self, Display, Formatter};
+
+const STYLE: Style = Style {
+    starts_upper: false,
+    words_upper: true,
+    rest_upper: false,
+    separator: None,
+};
+
+/// In lowerCamelCase, each word but the first starts with a capital, with nothing between two.
+///
+/// ```
+/// use heck::ToLowerCamelCase;
+///
+/// let sentence = "It is we who built these palaces and cities.";
+/// assert_eq!(sentence.to_lower_camel_case(), "itIsWeWhoBuiltThesePalacesAndCities");
+/// ```
+pub trait ToLowerCamelCase {
+    ghost bytes: { Self → List ℕ };
+
+    fn to_lower_camel_case(self) -> String
+        ensures { result ≡ specs.on_bytes specs.lower_camel_case (bytes self) };
+}
+
+impl ToLowerCamelCase for &str {
+    ghost bytes = { λ it. it.now };
+
+    fn to_lower_camel_case(self) -> String {
+        convert(self, STYLE)
+    }
+}
+
+/// Its `Display` writes the text in lower camel case.
+///
+/// ```
+/// use heck::AsLowerCamelCase;
+///
+/// let sentence = "It is we who built these palaces and cities.";
+/// assert_eq!(format!("{}", AsLowerCamelCase(sentence)), "itIsWeWhoBuiltThesePalacesAndCities");
+/// ```
+#[derive(Drop)]
+pub struct AsLowerCamelCase<T: AsRef<str>>(pub T);
+
+impl<T: AsRef<str>> Display for AsLowerCamelCase<T> {
+    ghost shows = {
+        λ it. Some λ written.
+          (text : List ℕ)
+          × T-AsStr.as_ref_gives it.field-0 text
+          × (written ≡ specs.on_bytes specs.lower_camel_case text)
+    };
+
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.write_str(convert(self.0.as_ref(), STYLE).as_str())
+    }
+}

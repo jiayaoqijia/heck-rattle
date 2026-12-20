@@ -1,0 +1,99 @@
+-- Copyright 2026 The heck-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What the definition says for ASCII. The proof checker computes it for each of the 128 characters.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌
+from Rattle.core.specs.Text.Char use
+    is_ascii_digit, is_ascii_lowercase, is_ascii_uppercase, to_ascii_lowercase, to_ascii_uppercase
+from Rattle.heck.specs.Tables use
+    alphanumeric_ranges, lowercase_ranges, to_lowercase_long, to_lowercase_runs, to_uppercase_long, to_uppercase_runs,
+    uppercase_ranges
+from Rattle.heck.specs.Unicode use kind, to_lowercase, to_uppercase
+from Rattle.heck.types use unicode-Kind as Kind
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+
+-- ---- Trying each of the first few numbers
+
+abbrev pub every : ℕ → (ℕ → Bool) → Bool
+every zero _ = true
+every (suc n) test = test n && every n test
+
+pub every_is : (n : ℕ) (test : ℕ → Bool) (i : ℕ) → every n test ≡ true → i < n → test i ≡ true
+every_is zero test i _ below = absurd omega
+every_is (suc n) test i fine below =
+    let here : test n ≡ true = grind_qf only fine in
+    let others : every n test ≡ true = grind_qf only fine in
+    let cases : (i ≡ n) ⊎ (i < n) = omega in
+      elim cases [ inl same ↦ ap test same ∙ here | inr less ↦ every_is n test i others less ]
+
+abbrev pub alike : Kind → Kind → Bool
+alike Kind.Separator Kind.Separator = true
+alike Kind.Uncased Kind.Uncased = true
+alike Kind.Lower Kind.Lower = true
+alike Kind.Upper Kind.Upper = true
+alike _ _ = false
+
+pub alike_is : (a b : Kind) → alike a b ≡ true → a ≡ b
+alike_is Kind.Separator Kind.Separator _ = refl
+alike_is Kind.Separator Kind.Uncased clash = absurd (cc only clash)
+alike_is Kind.Separator Kind.Lower clash = absurd (cc only clash)
+alike_is Kind.Separator Kind.Upper clash = absurd (cc only clash)
+alike_is Kind.Uncased Kind.Separator clash = absurd (cc only clash)
+alike_is Kind.Uncased Kind.Uncased _ = refl
+alike_is Kind.Uncased Kind.Lower clash = absurd (cc only clash)
+alike_is Kind.Uncased Kind.Upper clash = absurd (cc only clash)
+alike_is Kind.Lower Kind.Separator clash = absurd (cc only clash)
+alike_is Kind.Lower Kind.Uncased clash = absurd (cc only clash)
+alike_is Kind.Lower Kind.Lower _ = refl
+alike_is Kind.Lower Kind.Upper clash = absurd (cc only clash)
+alike_is Kind.Upper Kind.Separator clash = absurd (cc only clash)
+alike_is Kind.Upper Kind.Uncased clash = absurd (cc only clash)
+alike_is Kind.Upper Kind.Lower clash = absurd (cc only clash)
+alike_is Kind.Upper Kind.Upper _ = refl
+
+abbrev pub just : ℕ → List ℕ → Bool
+just x (y ∷ []) = eqb y x
+just _ _ = false
+
+pub just_is : (x : ℕ) (list : List ℕ) → just x list ≡ true → list ≡ [ x ]
+just_is _ [] clash = absurd (cc only clash)
+just_is x (y ∷ []) is = let same : y ≡ x = grind_qf only is in ap (λ it. [ it ]) same
+just_is _ (_ ∷ _ ∷ _) clash = absurd (cc only clash)
+
+-- ---- Kinds and cases
+
+abbrev pub ascii_kind : ℕ → Kind
+ascii_kind c =
+    cond (is_ascii_lowercase c) Kind.Lower
+      (cond (is_ascii_uppercase c) Kind.Upper (cond (is_ascii_digit c) Kind.Uncased Kind.Separator))
+
+kinds : every 128 (λ c. alike (kind c) (ascii_kind c)) ≡ true
+unfolding alphanumeric_ranges lowercase_ranges uppercase_ranges
+kinds = refl
+
+pub kind_in_ascii : (c : ℕ) → c < 128 → kind c ≡ ascii_kind c
+kind_in_ascii c small =
+    alike_is (kind c) (ascii_kind c) (every_is 128 (λ c. alike (kind c) (ascii_kind c)) c kinds small)
+
+lower : every 128 (λ c. just (to_ascii_lowercase c) (to_lowercase c)) ≡ true
+unfolding to_lowercase_runs to_lowercase_long
+lower = refl
+
+pub lowercase_in_ascii : (c : ℕ) → c < 128 → to_lowercase c ≡ [ to_ascii_lowercase c ]
+lowercase_in_ascii c small =
+    just_is (to_ascii_lowercase c) (to_lowercase c)
+      (every_is 128 (λ c. just (to_ascii_lowercase c) (to_lowercase c)) c lower small)
+
+upper : every 128 (λ c. just (to_ascii_uppercase c) (to_uppercase c)) ≡ true
+unfolding to_uppercase_runs to_uppercase_long
+upper = refl
+
+pub uppercase_in_ascii : (c : ℕ) → c < 128 → to_uppercase c ≡ [ to_ascii_uppercase c ]
+uppercase_in_ascii c small =
+    just_is (to_ascii_uppercase c) (to_uppercase c)
+      (every_is 128 (λ c. just (to_ascii_uppercase c) (to_uppercase c)) c upper small)

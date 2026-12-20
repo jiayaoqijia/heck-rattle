@@ -1,0 +1,215 @@
+-- Copyright 2026 The heck-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What the conversions write is valid UTF-8.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌-◌
+from Rattle.core.specs.Lemmas.Text.Characters use has_its_characters
+from Rattle.core.specs.Text.Characters use characters_of
+from Rattle.core.specs.Text.Utf8 use AreScalars, IsScalar, IsUtf8
+from Rattle.heck.specs use
+    capitalized, first_lowered, joined, kebab_case, lower_camel_case, lowered, on_bytes, shouty_kebab_case,
+    shouty_snake_case, snake_case, title_case, train_case, upper_camel_case, uppered
+from Rattle.heck.specs.Packed use in_order
+from Rattle.heck.specs.Tables use to_lowercase_long, to_lowercase_runs, to_uppercase_long, to_uppercase_runs
+from Rattle.heck.specs.Unicode use in_long, in_runs, is_separator, kind, other_case, to_lowercase, to_uppercase
+from Rattle.heck.specs.Words use ended, last_cased, split, starts_word, words
+from Rattle.heck.types use unicode-Kind as Kind
+from native.Bool use eqb, leb, ltb
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Logic use inl
+from std.Option use Option, none, some
+from std.Path use refl, ◌≡◌
+
+-- ---- The other case of a character
+
+pub gives_scalar : (bound c target : ℕ) (runs : List (ℕ × ℕ × ℕ × ℕ)) → in_order bound runs ≡ true →
+    in_runs runs c ≡ some target → IsScalar target
+gives_scalar _ _ _ [] _ is = absurd (cc only is)
+gives_scalar bound c found ((first, last, step, target) ∷ rest) fine is =
+    go (leb first c && leb c last && eqb ((c - first) % step) 0) refl
+      (gives_scalar (last + 1) c found rest (grind_qf only fine)) is
+  where
+    go : (b : Bool) → (leb first c && leb c last && eqb ((c - first) % step) 0) ≡ b →
+        (in_runs rest c ≡ some found → IsScalar found) →
+        cond b (some (target + (c - first))) (in_runs rest c) ≡ some found → IsScalar found
+    go true here _ same =
+        let is_found : target + (c - first) ≡ found = cc only same in
+          grind_qf only (here, is_found, fine)
+    go false _ later same = later same
+
+abbrev are_scalars : List ℕ → Bool
+are_scalars [] = true
+are_scalars (c ∷ rest) = (ltb c 0xD800 || (leb 0xE000 c && ltb c 0x11_0000)) && are_scalars rest
+
+are_scalars_is : (text : List ℕ) → are_scalars text ≡ true → AreScalars text
+are_scalars_is [] _ = tt
+are_scalars_is (c ∷ rest) fine = (grind_qf only fine, are_scalars_is rest (grind_qf only fine))
+
+abbrev all_scalars : List (ℕ × List ℕ) → Bool
+all_scalars [] = true
+all_scalars ((_, targets) ∷ rest) = are_scalars targets && all_scalars rest
+
+long_scalars : (c : ℕ) (long : List (ℕ × List ℕ)) → all_scalars long ≡ true → IsScalar c → AreScalars (in_long long c)
+long_scalars c [] _ own = (own, tt)
+long_scalars c ((key, targets) ∷ rest) fine own =
+    go (eqb c key) (long_scalars c rest (grind_qf only fine) own)
+  where
+    go : (b : Bool) → AreScalars (in_long rest c) → AreScalars (cond b targets (in_long rest c))
+    go true _ = are_scalars_is targets (grind_qf only fine)
+    go false later = later
+
+case_scalars : (runs : List (ℕ × ℕ × ℕ × ℕ)) (long : List (ℕ × List ℕ)) (c : ℕ) → in_order 0 runs ≡ true →
+    all_scalars long ≡ true → IsScalar c → AreScalars (other_case runs long c)
+case_scalars runs long c ordered fine own = go (in_runs runs c) refl
+  where
+    go : (found : Option ℕ) → in_runs runs c ≡ found →
+        AreScalars (elim found [ some target ↦ [ target ] | none ↦ in_long long c ])
+    go (some target) is = (gives_scalar 0 c target runs ordered is, tt)
+    go none _ = long_scalars c long fine own
+
+lower_order : in_order 0 to_lowercase_runs ≡ true
+unfolding to_lowercase_runs
+lower_order = refl
+
+lower_long : all_scalars to_lowercase_long ≡ true
+unfolding to_lowercase_long
+lower_long = refl
+
+upper_order : in_order 0 to_uppercase_runs ≡ true
+unfolding to_uppercase_runs
+upper_order = refl
+
+upper_long : all_scalars to_uppercase_long ≡ true
+unfolding to_uppercase_long
+upper_long = refl
+
+pub lowercase_scalars : (c : ℕ) → IsScalar c → AreScalars (to_lowercase c)
+lowercase_scalars c = case_scalars to_lowercase_runs to_lowercase_long c lower_order lower_long
+
+pub uppercase_scalars : (c : ℕ) → IsScalar c → AreScalars (to_uppercase c)
+uppercase_scalars c = case_scalars to_uppercase_runs to_uppercase_long c upper_order upper_long
+
+-- ---- Words
+
+scalars_both : (one two : List ℕ) → AreScalars one → AreScalars two → AreScalars (one ++ two)
+scalars_both [] two _ fine = fine
+scalars_both (c ∷ one) two (own, rest) fine = (own, scalars_both one two rest fine)
+
+abbrev AllScalars : List (List ℕ) → Type 0
+AllScalars [] = Unit {0}
+AllScalars (word ∷ rest) = AreScalars word × AllScalars rest
+
+ended_scalars : (word : List ℕ) (later : List (List ℕ)) → AreScalars word → AllScalars later →
+    AllScalars (ended word later)
+ended_scalars [] later _ fine = fine
+ended_scalars (c ∷ word) later own fine = (own, fine)
+
+split_scalars : (word : List ℕ) (last : Kind) (text : List ℕ) → AreScalars word → AreScalars text →
+    AllScalars (split word last text)
+split_scalars word last [] own _ = ended_scalars word [] own tt
+split_scalars word last (c ∷ rest) own (this, others) =
+    go (is_separator (kind c)) (starts_word last c rest) (split_scalars [] Kind.Uncased rest tt others)
+      (split_scalars [ c ] (kind c) rest (this, tt) others)
+      (split_scalars (word ++ [ c ]) (last_cased last (kind c)) rest (scalars_both word [ c ] own (this, tt)) others)
+  where
+    go : (b s : Bool) → AllScalars (split [] Kind.Uncased rest) → AllScalars (split [ c ] (kind c) rest) →
+        AllScalars (split (word ++ [ c ]) (last_cased last (kind c)) rest) →
+        AllScalars
+          (cond b (ended word (split [] Kind.Uncased rest))
+            (cond s (ended word (split [ c ] (kind c) rest)) (split (word ++ [ c ]) (last_cased last (kind c)) rest)))
+    go true _ between _ _ = ended_scalars word (split [] Kind.Uncased rest) own between
+    go false true _ starts _ = ended_scalars word (split [ c ] (kind c) rest) own starts
+    go false false _ _ goes_on = goes_on
+
+uppered_scalars : (word : List ℕ) → AreScalars word → AreScalars (uppered word)
+uppered_scalars [] _ = tt
+uppered_scalars (c ∷ rest) (own, others) =
+    scalars_both (to_uppercase c) (uppered rest) (uppercase_scalars c own) (uppered_scalars rest others)
+
+lowered_scalars : (word : List ℕ) → AreScalars word → AreScalars (lowered word)
+lowered_scalars [] _ = tt
+lowered_scalars (c ∷ []) (own, _) = go (eqb c 0x3A3)
+  where
+    go : (b : Bool) → AreScalars (cond b [ 0x3C2 ] (to_lowercase c))
+    go true = (inl omega, tt)
+    go false = lowercase_scalars c own
+lowered_scalars (c ∷ d ∷ rest) (own, others) =
+    scalars_both (to_lowercase c) (lowered (d ∷ rest)) (lowercase_scalars c own) (lowered_scalars (d ∷ rest) others)
+
+capitalized_scalars : (word : List ℕ) → AreScalars word → AreScalars (capitalized word)
+capitalized_scalars [] _ = tt
+capitalized_scalars (c ∷ rest) (own, others) =
+    scalars_both (to_uppercase c) (lowered rest) (uppercase_scalars c own) (lowered_scalars rest others)
+
+map_scalars : (change : List ℕ → List ℕ) → ((word : List ℕ) → AreScalars word → AreScalars (change word)) →
+    (all : List (List ℕ)) → AllScalars all → AllScalars (map change all)
+map_scalars _ _ [] _ = tt
+map_scalars change keeps (word ∷ rest) (own, others) = (keeps word own, map_scalars change keeps rest others)
+
+joined_scalars : (separator : List ℕ) → AreScalars separator → (all : List (List ℕ)) → AllScalars all →
+    AreScalars (joined separator all)
+joined_scalars _ _ [] _ = tt
+joined_scalars _ _ (word ∷ []) (own, _) = own
+joined_scalars separator between (word ∷ next ∷ rest) (own, others) =
+    scalars_both (word ++ separator) (joined separator (next ∷ rest)) (scalars_both word separator own between)
+      (joined_scalars separator between (next ∷ rest) others)
+
+-- ---- The conversions
+
+words_scalars : (text : List ℕ) → AreScalars text → AllScalars (words text)
+words_scalars text fine = split_scalars [] Kind.Uncased text tt fine
+
+pub snake_scalars : (text : List ℕ) → AreScalars text → AreScalars (snake_case text)
+snake_scalars text fine =
+    joined_scalars [ 0x5F ] (inl omega, tt) (map lowered (words text))
+      (map_scalars lowered lowered_scalars (words text) (words_scalars text fine))
+
+pub kebab_scalars : (text : List ℕ) → AreScalars text → AreScalars (kebab_case text)
+kebab_scalars text fine =
+    joined_scalars [ 0x2D ] (inl omega, tt) (map lowered (words text))
+      (map_scalars lowered lowered_scalars (words text) (words_scalars text fine))
+
+pub shouty_snake_scalars : (text : List ℕ) → AreScalars text → AreScalars (shouty_snake_case text)
+shouty_snake_scalars text fine =
+    joined_scalars [ 0x5F ] (inl omega, tt) (map uppered (words text))
+      (map_scalars uppered uppered_scalars (words text) (words_scalars text fine))
+
+pub shouty_kebab_scalars : (text : List ℕ) → AreScalars text → AreScalars (shouty_kebab_case text)
+shouty_kebab_scalars text fine =
+    joined_scalars [ 0x2D ] (inl omega, tt) (map uppered (words text))
+      (map_scalars uppered uppered_scalars (words text) (words_scalars text fine))
+
+pub title_scalars : (text : List ℕ) → AreScalars text → AreScalars (title_case text)
+title_scalars text fine =
+    joined_scalars [ 0x20 ] (inl omega, tt) (map capitalized (words text))
+      (map_scalars capitalized capitalized_scalars (words text) (words_scalars text fine))
+
+pub train_scalars : (text : List ℕ) → AreScalars text → AreScalars (train_case text)
+train_scalars text fine =
+    joined_scalars [ 0x2D ] (inl omega, tt) (map capitalized (words text))
+      (map_scalars capitalized capitalized_scalars (words text) (words_scalars text fine))
+
+pub upper_camel_scalars : (text : List ℕ) → AreScalars text → AreScalars (upper_camel_case text)
+upper_camel_scalars text fine =
+    joined_scalars [] tt (map capitalized (words text))
+      (map_scalars capitalized capitalized_scalars (words text) (words_scalars text fine))
+
+pub lower_camel_scalars : (text : List ℕ) → AreScalars text → AreScalars (lower_camel_case text)
+lower_camel_scalars text fine =
+    joined_scalars [] tt (first_lowered (words text)) (go (words text) (words_scalars text fine))
+  where
+    go : (all : List (List ℕ)) → AllScalars all → AllScalars (first_lowered all)
+    go [] _ = tt
+    go (word ∷ rest) (own, others) =
+        (lowered_scalars word own, map_scalars capitalized capitalized_scalars rest others)
+
+-- ---- The same for bytes
+
+-- `convert` stands for any of the eight, and `keeps` for its law above.
+pub writes_utf8 : (convert : List ℕ → List ℕ) (keeps : (text : List ℕ) → AreScalars text → AreScalars (convert text))
+    (bytes : List ℕ) → IsUtf8 bytes → IsUtf8 (on_bytes convert bytes)
+writes_utf8 convert keeps bytes utf8 =
+    let text = characters_of bytes in
+      (convert text, keeps text (has_its_characters bytes utf8).0, refl)

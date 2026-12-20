@@ -1,0 +1,16 @@
+-- Copyright 2026 The heck-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.example.crate.given use fields-given
+from Rattle.example.specs use lines
+from std.List use map, ◌++◌
+from std.Path use ◌≡◌
+
+abbrev pub fields {𝓁} : fields-given {𝓁, _}
+fields = record { 
+  loop-name = λ now.
+      now.out ++ lines (map (λ name. name.now) now.name-iterator) ≡ lines (map (λ name. name.now) now.names.now);
+ }

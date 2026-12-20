@@ -1,0 +1,57 @@
+// Copyright 2026 The heck-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+use crate::convert::{Style, convert};
+use std::fmt::{self, Display, Formatter};
+
+const STYLE: Style = Style {
+    starts_upper: true,
+    words_upper: true,
+    rest_upper: false,
+    separator: Some('-'),
+};
+
+/// In Train-Case, words start with a capital, with a hyphen between two.
+///
+/// ```
+/// use heck::ToTrainCase;
+///
+/// let sentence = "We are going to inherit the earth.";
+/// assert_eq!(sentence.to_train_case(), "We-Are-Going-To-Inherit-The-Earth");
+/// ```
+pub trait ToTrainCase {
+    ghost bytes: { Self → List ℕ };
+
+    fn to_train_case(self) -> String
+        ensures { result ≡ specs.on_bytes specs.train_case (bytes self) };
+}
+
+impl ToTrainCase for &str {
+    ghost bytes = { λ it. it.now };
+
+    fn to_train_case(self) -> String {
+        convert(self, STYLE)
+    }
+}
+
+/// Its `Display` writes the text in train case.
+///
+/// ```
+/// use heck::AsTrainCase;
+///
+/// let sentence = "We are going to inherit the earth.";
+/// assert_eq!(format!("{}", AsTrainCase(sentence)), "We-Are-Going-To-Inherit-The-Earth");
+/// ```
+#[derive(Drop)]
+pub struct AsTrainCase<T: AsRef<str>>(pub T);
+
+impl<T: AsRef<str>> Display for AsTrainCase<T> {
+    ghost shows = {
+        λ it. Some λ written.
+          (text : List ℕ) × T-AsStr.as_ref_gives it.field-0 text × (written ≡ specs.on_bytes specs.train_case text)
+    };
+
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.write_str(convert(self.0.as_ref(), STYLE).as_str())
+    }
+}

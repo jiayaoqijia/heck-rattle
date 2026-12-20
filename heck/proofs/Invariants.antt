@@ -1,0 +1,42 @@
+-- Copyright 2026 The heck-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What holds each time around a loop.
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Text.Characters use characters_of
+from Rattle.core.specs.Text.Utf8 use IsUtf8, encode_all
+from Rattle.heck.crate.given use convert-convert-given, unicode-last_up_to-given
+from Rattle.heck.specs use on_bytes
+from Rattle.heck.specs.Steps use converted, writes
+from Rattle.heck.specs.Unicode use kind
+from native.List use get_or, length
+from std.List use ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+
+-- The last key that isn't greater is among `count` of them, from `first`.
+abbrev pub unicode-last_up_to {𝓁} : unicode-last_up_to-given {𝓁, _}
+unicode-last_up_to = record {
+  loop-count = λ now.
+      1 ≤ now.count
+      × now.first + now.count ≤ length now.keys.now
+      × ((now.first ≡ 0) ⊎ (get_or now.keys.now now.first 0 ≤ now.key))
+      × ((now.first + now.count ≡ length now.keys.now) ⊎ (now.key < get_or now.keys.now (now.first + now.count) 0));
+  loop-count-measure = λ now. now.count;
+}
+
+-- What is written and what is still to be written make up the result.
+abbrev pub convert-convert {𝓁} : convert-convert-given {𝓁, _}
+convert-convert = record {
+  loop-next = λ now.
+      (now.own ≡ kind now.c)
+      × IsUtf8 now.rest
+      × (now.out
+          ++ encode_all (writes now.style now.started now.in_word now.last (now.c ∷ characters_of now.rest))
+        ≡ on_bytes (converted now.style) now.text.now);
+  loop-next-measure = λ now. length now.rest;
+}

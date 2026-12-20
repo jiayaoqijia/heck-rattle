@@ -1,0 +1,191 @@
+// Copyright 2026 The heck-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! What a character is, and its other case.
+
+use crate::tables::{
+    ALPHANUMERIC, ALPHANUMERIC_LEAF, ASCII, LEAF, LONG_UPPERCASE, LONG_UPPERCASE_TARGETS, LOWERCASE, LOWERCASE_LEAF,
+    TO_LOWERCASE_RUNS, TO_LOWERCASE_TARGETS, TO_UPPERCASE_RUNS, TO_UPPERCASE_TARGETS, UPPERCASE, UPPERCASE_LEAF,
+};
+
+ghost { from native.List use get_or };
+
+/// A separator is neither a letter nor a digit. Digits have no case, and neither have the letters of most scripts.
+#[derive(Clone, Copy)]
+pub(crate) enum Kind {
+    Separator,
+    Uncased,
+    Lower,
+    Upper,
+}
+
+impl Kind {
+    #[inline(always)]
+    pub(crate) fn is_separator(self) -> bool
+        ensures { result ≡ specs.unicode.is_separator self }
+    {
+        match self {
+            Kind::Separator => true,
+            Kind::Uncased | Kind::Lower | Kind::Upper => false,
+        }
+    }
+
+    #[inline(always)]
+    pub(crate) fn is_lower(self) -> bool
+        ensures { result ≡ specs.unicode.is_lower self }
+    {
+        match self {
+            Kind::Lower => true,
+            Kind::Separator | Kind::Uncased | Kind::Upper => false,
+        }
+    }
+
+    #[inline(always)]
+    pub(crate) fn is_upper(self) -> bool
+        ensures { result ≡ specs.unicode.is_upper self }
+    {
+        match self {
+            Kind::Upper => true,
+            Kind::Separator | Kind::Uncased | Kind::Lower => false,
+        }
+    }
+}
+
+#[inline(always)]
+pub(crate) fn kind(c: char) -> Kind
+    ensures { result ≡ specs.unicode.kind c }
+{
+    if c.is_ascii() { ASCII[c as usize] } else { wide_kind(c) }
+}
+
+fn wide_kind(c: char) -> Kind
+    requires { 0x80 ≤ c }
+    ensures { result ≡ specs.unicode.kind c }
+{
+    if !is_alphanumeric(c) {
+        Kind::Separator
+    } else if is_lowercase(c) {
+        Kind::Lower
+    } else if is_uppercase(c) {
+        Kind::Upper
+    } else {
+        Kind::Uncased
+    }
+}
+
+#[inline]
+fn is_alphanumeric(c: char) -> bool
+    requires { 0x80 ≤ c }
+    ensures { result ≡ specs.unicode.is_in specs.tables.alphanumeric_ranges c }
+{
+    let place = c as usize / 512;
+    let chunk = if place < ALPHANUMERIC.len() { ALPHANUMERIC[place] } else { 0 };
+    let offset = ALPHANUMERIC_LEAF + chunk as usize * 32 + c as usize / 8 % 64;
+    LEAF[offset] >> (c as u32 % 8) & 1 != 0
+}
+
+#[inline]
+fn is_lowercase(c: char) -> bool
+    requires { 0x80 ≤ c }
+    ensures { result ≡ specs.unicode.is_in specs.tables.lowercase_ranges c }
+{
+    let place = c as usize / 512;
+    let chunk = if place < LOWERCASE.len() { LOWERCASE[place] } else { 0 };
+    let offset = LOWERCASE_LEAF + chunk as usize * 32 + c as usize / 8 % 64;
+    LEAF[offset] >> (c as u32 % 8) & 1 != 0
+}
+
+#[inline]
+fn is_uppercase(c: char) -> bool
+    requires { 0x80 ≤ c }
+    ensures { result ≡ specs.unicode.is_in specs.tables.uppercase_ranges c }
+{
+    let place = c as usize / 512;
+    let chunk = if place < UPPERCASE.len() { UPPERCASE[place] } else { 0 };
+    let offset = UPPERCASE_LEAF + chunk as usize * 32 + c as usize / 8 % 64;
+    LEAF[offset] >> (c as u32 % 8) & 1 != 0
+}
+
+#[inline(always)]
+pub(crate) fn push_lowercase(out: &mut String, c: char)
+    ensures { out.new ≡ out.old ++ specs.utf8.encode_all (specs.unicode.to_lowercase c) }
+{
+    if c.is_ascii() { out.push(c.to_ascii_lowercase()) } else { push_wide_lowercase(out, c) }
+}
+
+#[inline(always)]
+pub(crate) fn push_uppercase(out: &mut String, c: char)
+    ensures { out.new ≡ out.old ++ specs.utf8.encode_all (specs.unicode.to_uppercase c) }
+{
+    if c.is_ascii() { out.push(c.to_ascii_uppercase()) } else { push_wide_uppercase(out, c) }
+}
+
+fn push_wide_lowercase(out: &mut String, c: char)
+    requires { 0x80 ≤ c }
+    ensures { out.new ≡ out.old ++ specs.utf8.encode_all (specs.unicode.to_lowercase c) }
+{
+    if c == '\u{130}' {
+        out.push('i');
+        out.push('\u{307}');
+        return;
+    }
+    let found = in_runs(c, &TO_LOWERCASE_RUNS, &TO_LOWERCASE_TARGETS);
+    out.push(found.unwrap_or(c));
+}
+
+fn push_wide_uppercase(out: &mut String, c: char)
+    requires { 0x80 ≤ c }
+    ensures { out.new ≡ out.old ++ specs.utf8.encode_all (specs.unicode.to_uppercase c) }
+{
+    if let Some(target) = in_runs(c, &TO_UPPERCASE_RUNS, &TO_UPPERCASE_TARGETS) {
+        out.push(target);
+        return;
+    }
+    let place = last_up_to(&LONG_UPPERCASE, c as u32);
+    if LONG_UPPERCASE[place] != c as u32 {
+        out.push(c);
+        return;
+    }
+    let targets = LONG_UPPERCASE_TARGETS[place];
+    out.push(targets[0]);
+    out.push(targets[1]);
+    if targets[2] != '\0' {
+        out.push(targets[2]);
+    }
+}
+
+/// What the run with this character gives for it.
+#[inline]
+fn in_runs(c: char, runs: &[u32], targets: &[u32]) -> Option<char>
+    requires { specs.packed.Fine runs.now targets.now }
+    ensures { result ≡ specs.unicode.in_runs (specs.packed.unpacked runs.now targets.now) c }
+{
+    let place = last_up_to(runs, (c as u32) << 9 | 0x1FF);
+    let run = runs[place];
+    let first = run >> 9;
+    if (c as u32) < first {
+        return None;
+    }
+    let offset = c as u32 - first;
+    if offset > run % 0x100 || run >> 8 & 1 != 0 && offset % 2 != 0 {
+        return None;
+    }
+    char::from_u32(targets[place] + offset)
+}
+
+/// The place of the last key that isn't greater, or 0 if there is none. Each step picks a half with no branch.
+#[inline]
+fn last_up_to(keys: &[u32], key: u32) -> usize
+    requires { 0 < length keys.now × (specs.packed.rising 0 keys.now ≡ true) }
+    ensures inside { result < length keys.now }
+    ensures from { (result ≡ 0) ⊎ (get_or keys.now result 0 ≤ key) }
+    ensures to { (result + 1 ≡ length keys.now) ⊎ (key < get_or keys.now (result + 1) 0) }
+{
+    let (mut first, mut count) = (0usize, keys.len());
+    while count > 1 {
+        let half = count / 2;
+        first += half * (keys[first + half] <= key) as usize;
+        count -= half;
+    }
+    first
+}

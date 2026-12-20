@@ -1,0 +1,93 @@
+-- Copyright 2026 The unicode-ident-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The ranges in a window of code points, as one number: bit i is set if the code point `base + i` is in a range.
+
+from Prim.Native.Nat use bit_or, min, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.heck.specs.Unicode use is_in
+from Rattle.heck.specs.Lemmas.Ranges use apart
+from native.Bits use
+    test_bit, test_bit-bit_or, test_bit-mul-two-pow, test_bit-two-pow-sub-one, zero-test_bit
+from native.Bool use leb, ltb
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+
+pub none_below : (bound c : ℕ) (ranges : List (ℕ × ℕ)) → apart bound ranges ≡ true → c < bound →
+    is_in ranges c ≡ false
+none_below _ _ [] _ _ = refl
+none_below bound c (range ∷ rest) fine below =
+    let later : is_in rest c ≡ false =
+      none_below (range.1 + 2) c rest (grind_qf only fine) (grind_qf only (fine, below)) in
+      grind_qf only (later, fine, below)
+
+-- The bits from `low` to below `high`.
+abbrev pub ones : (low high : ℕ) → ℕ
+ones low high = (2 ^ (high - low) - 1) * 2 ^ low
+
+pub ones_are : (low high i : ℕ) → test_bit (ones low high) i ≡ (leb low i && ltb i high)
+ones_are low high i =
+    test_bit-mul-two-pow low (2 ^ (high - low) - 1) i
+    ∙ ap (λ b. leb low i && b) (test_bit-two-pow-sub-one (high - low) (i - low))
+    ∙ grind_qf
+
+abbrev pub window : (base width : ℕ) → List (ℕ × ℕ) → ℕ
+window _ _ [] = 0
+window base width (range ∷ rest) =
+    cond (ltb range.0 (base + width))
+      (bit_or (ones (range.0 - base) (min (range.1 + 1 - base) width)) (window base width rest)) 0
+
+pub window_is : (base width i bound : ℕ) (ranges : List (ℕ × ℕ)) → apart bound ranges ≡ true → i < width →
+    test_bit (window base width ranges) i ≡ is_in ranges (base + i)
+window_is base width i _ [] _ _ = zero-test_bit i
+window_is base width i bound (range ∷ rest) fine inside = go (ltb range.0 (base + width)) refl
+    (window_is base width i (range.1 + 2) rest (grind_qf only fine) inside)
+    (none_below (range.1 + 2) (base + i) rest (grind_qf only fine))
+  where
+    go : (b : Bool) → ltb range.0 (base + width) ≡ b →
+        test_bit (window base width rest) i ≡ is_in rest (base + i) →
+        (base + i < range.1 + 2 → is_in rest (base + i) ≡ false) →
+        test_bit
+            (cond b (bit_or (ones (range.0 - base) (min (range.1 + 1 - base) width)) (window base width rest)) 0)
+            i
+          ≡ is_in (range ∷ rest) (base + i)
+    go true _ later _ =
+        test_bit-bit_or (ones (range.0 - base) (min (range.1 + 1 - base) width)) (window base width rest) i
+        ∙ (λ j. ones_are (range.0 - base) (min (range.1 + 1 - base) width) i j || later j)
+        ∙ ap (λ b. b || is_in rest (base + i)) (grind_qf only inside)
+    go false past _ none =
+        let order : range.0 ≤ range.1 = grind_qf only fine in
+        let after : base + i < range.0 = grind_qf only (past, inside) in
+        let none_later : is_in rest (base + i) ≡ false = none (omega only (order, after)) in
+          zero-test_bit i ∙ grind_qf only (after, none_later)
+
+-- Leaves out the ranges that end before `base`.
+abbrev pub from_base : (base : ℕ) → List (ℕ × ℕ) → List (ℕ × ℕ)
+from_base _ [] = []
+from_base base (range ∷ rest) = cond (ltb range.1 base) (from_base base rest) (range ∷ rest)
+
+pub from_base_is : (base c : ℕ) (ranges : List (ℕ × ℕ)) → base ≤ c → is_in (from_base base ranges) c ≡ is_in ranges c
+from_base_is _ _ [] _ = refl
+from_base_is base c (range ∷ rest) past = go (ltb range.1 base) refl (from_base_is base c rest past)
+  where
+    go : (b : Bool) → ltb range.1 base ≡ b → is_in (from_base base rest) c ≡ is_in rest c →
+        is_in (cond b (from_base base rest) (range ∷ rest)) c ≡ is_in (range ∷ rest) c
+    go true ends same = same ∙ grind_qf only (ends, past)
+    go false _ _ = refl
+
+pub weaker : (low bound : ℕ) (ranges : List (ℕ × ℕ)) → low ≤ bound → apart bound ranges ≡ true →
+    apart low ranges ≡ true
+weaker _ _ [] _ _ = refl
+weaker low bound (range ∷ rest) under fine = grind_qf only (under, fine)
+
+pub from_base-apart : (base : ℕ) (ranges : List (ℕ × ℕ)) → apart 0 ranges ≡ true →
+    apart 0 (from_base base ranges) ≡ true
+from_base-apart _ [] _ = refl
+from_base-apart base (range ∷ rest) fine =
+    go (ltb range.1 base)
+      (from_base-apart base rest (weaker 0 (range.1 + 2) rest omega (grind_qf only fine)))
+  where
+    go : (b : Bool) → apart 0 (from_base base rest) ≡ true →
+        apart 0 (cond b (from_base base rest) (range ∷ rest)) ≡ true
+    go true later = later
+    go false _ = fine

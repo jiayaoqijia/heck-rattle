@@ -1,0 +1,64 @@
+-- Copyright 2026 The heck-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Which characters are letters and digits, and what the other case of each is, by the lists in `Tables`.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌-◌
+from Rattle.heck.specs.Tables use
+    alphanumeric_ranges, lowercase_ranges, to_lowercase_long, to_lowercase_runs, to_uppercase_long, to_uppercase_runs,
+    uppercase_ranges
+from Rattle.heck.types use unicode-Kind as Kind
+from native.Bool use eqb, leb
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+
+-- ---- Kinds
+
+-- Both ends of a range are in it.
+abbrev pub is_in : List (ℕ × ℕ) → ℕ → Bool
+is_in [] _ = false
+is_in (range ∷ rest) c = (leb range.0 c && leb c range.1) || is_in rest c
+
+-- A separator is any character that is neither a letter nor a digit.
+abbrev pub kind : ℕ → Kind
+kind c =
+    cond (is_in alphanumeric_ranges c)
+      (cond (is_in lowercase_ranges c) Kind.Lower (cond (is_in uppercase_ranges c) Kind.Upper Kind.Uncased))
+      Kind.Separator
+
+abbrev pub is_separator : Kind → Bool
+is_separator Kind.Separator = true
+is_separator _ = false
+
+abbrev pub is_lower : Kind → Bool
+is_lower Kind.Lower = true
+is_lower _ = false
+
+abbrev pub is_upper : Kind → Bool
+is_upper Kind.Upper = true
+is_upper _ = false
+
+-- ---- The other case
+
+-- A run has its first character, its last one, the step between two, and what the first becomes. The others become
+-- what is as far from that.
+abbrev pub in_runs : List (ℕ × ℕ × ℕ × ℕ) → ℕ → Option ℕ
+in_runs [] _ = none
+in_runs ((first, last, step, target) ∷ rest) c =
+    cond (leb first c && leb c last && eqb ((c - first) % step) 0) (some (target + (c - first))) (in_runs rest c)
+
+-- The characters that become more than one.
+abbrev pub in_long : List (ℕ × List ℕ) → ℕ → List ℕ
+in_long [] c = [ c ]
+in_long ((key, targets) ∷ rest) c = cond (eqb c key) targets (in_long rest c)
+
+-- What is in neither list stays as it is.
+abbrev pub other_case : (runs : List (ℕ × ℕ × ℕ × ℕ)) (long : List (ℕ × List ℕ)) → ℕ → List ℕ
+other_case runs long c = elim (in_runs runs c) [ some target ↦ [ target ] | none ↦ in_long long c ]
+
+abbrev pub to_lowercase : ℕ → List ℕ
+to_lowercase = other_case to_lowercase_runs to_lowercase_long
+
+abbrev pub to_uppercase : ℕ → List ℕ
+to_uppercase = other_case to_uppercase_runs to_uppercase_long

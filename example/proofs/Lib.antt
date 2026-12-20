@@ -1,0 +1,24 @@
+-- Copyright 2026 The heck-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Text.Characters use characters_of
+from Rattle.example.crate.needs use twice-returns-goal
+from Rattle.heck.specs use on_bytes, snake_case
+from Rattle.heck.specs.Lemmas.Scalars use snake_scalars
+from Rattle.heck.specs.Lemmas.Twice use ascii_scalars, bytes_twice, snake_ascii
+from std.List use append-nil, append_assoc
+from std.Path use ap, ◌∙◌
+
+pub ruleset default_tactic = (auto, append-nil, append_assoc)
+
+pub twice-returns {𝓁} : twice-returns-goal {𝓁}
+twice-returns known =
+    let text = characters_of known.args.name.now in
+      known.to_snake_case-2.ensures.value
+      ∙ ap (on_bytes snake_case) (known.as_str.ensures.value ∙ known.to_snake_case.ensures.value)
+      ∙ bytes_twice snake_case known.args.name.now (snake_scalars text (ascii_scalars text known.requires))
+          (snake_ascii text known.requires)

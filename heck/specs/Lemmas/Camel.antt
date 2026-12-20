@@ -1,0 +1,321 @@
+-- Copyright 2026 The heck-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- In the two camel cases nothing stands between words, so a second conversion can find fewer: "a a" becomes "AA", and
+-- that becomes "Aa". It changes nothing exactly if each capital of the result, except a first one, starts a word there.
+
+from Prim.Native.Nat use ℕ
+from Rattle.heck.specs use capitalized, first_lowered, joined, lower_camel_case, lowered, upper_camel_case
+from Rattle.heck.specs.Lemmas.Ascii use just, just_is
+from Rattle.heck.specs.Lemmas.Settled use
+    all, all_both, all_good, ascii_settles_title, good, is_ascii, settled, settles_low, settles_title,
+    stays_first, stays_low, words_good
+from Rattle.heck.specs.Lemmas.Stream use all_alike, capitalized_is, first_apart, lowered_is
+from Rattle.heck.specs.Lemmas.Twice use
+    letter_first, low_is, lowercase_some, lowered_some, lowered_stays, not_sigma, one_first
+from Rattle.heck.specs.Lemmas.Words use is_empty
+from Rattle.heck.specs.Steps use converted, ends, one, writes
+from Rattle.heck.specs.Tables use
+    alphanumeric_ranges, lowercase_ranges, uppercase_ranges
+from Rattle.heck.specs.Unicode use is_separator, is_upper, kind, to_lowercase, to_uppercase
+from Rattle.heck.specs.Words use last_cased, starts_word, words
+from Rattle.heck.types use convert-Style as Style, unicode-Kind as Kind
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], append-nil, map, ◌++◌, ◌∷◌
+from std.Logic use ◌↔◌
+from std.Option use none
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- The condition
+
+abbrev pub capitals_start : (last : Kind) → List ℕ → Bool
+capitals_start _ [] = true
+capitals_start last (c ∷ rest) =
+    (not (is_upper (kind c)) || starts_word last c rest) && capitals_start (last_cased last (kind c)) rest
+
+-- Each capital after the first character starts a word.
+abbrev pub finds_all : List ℕ → Bool
+finds_all [] = true
+finds_all (c ∷ rest) = capitals_start (last_cased Kind.Uncased (kind c)) rest
+
+-- ---- A second pass over what stays
+
+abbrev camel : (starts_upper : Bool) → Style
+camel starts_upper = record { starts_upper = starts_upper; words_upper = true; rest_upper = false; separator = none }
+
+abbrev capital : ℕ → Bool
+capital c = is_upper (kind c) && just c (to_uppercase c) && settles_low c
+
+-- What both camel cases write.
+abbrev stays : ℕ → Bool
+stays c = stays_low c || capital c
+
+sigma_low : is_upper (kind 0x3C2) ≡ false
+unfolding alphanumeric_ranges lowercase_ranges uppercase_ranges
+sigma_low = refl
+
+-- The lowercase of a capital starts with another character.
+changes : (c : ℕ) (final : Bool) (more rest : List ℕ) → capital c ≡ true → one false final c ++ more ≡ c ∷ rest → ⊥
+changes c final more rest fine = go (final && eqb c 0x3A3)
+  where
+    starts_low : (targets : List ℕ) → is_empty targets ≡ false → all stays_low targets ≡ true →
+        targets ++ more ≡ c ∷ rest → ⊥
+    starts_low [] clash _ _ = cc only clash
+    starts_low (d ∷ targets) _ low same =
+        let is : d ≡ c = cc only same in
+        let not_upper : is_upper (kind d) ≡ false = grind_qf only low in
+        let upper : is_upper (kind c) ≡ true = grind_qf only fine in
+          cc only (sym not_upper ∙ ap (λ c. is_upper (kind c)) is ∙ upper)
+    go : (b : Bool) → cond b [ 0x3C2 ] (to_lowercase c) ++ more ≡ c ∷ rest → ⊥
+    go true same =
+        let is : 0x3C2 ≡ c = cc only same in
+        let upper : is_upper (kind c) ≡ true = grind_qf only fine in
+          cc only (sym sigma_low ∙ ap (λ c. is_upper (kind c)) is ∙ upper)
+    go false same = starts_low (to_lowercase c) (lowercase_some c) (grind_qf only fine) same
+
+-- One character, when the rest is known.
+and_false : (b : Bool) → (b && false) ≡ false
+and_false true = refl
+and_false false = refl
+
+low_alone : (c : ℕ) (final : Bool) → stays_low c ≡ true → one false final c ≡ [ c ]
+low_alone c final fine =
+    ap (λ b. cond (final && b) [ 0x3C2 ] (to_lowercase c)) (not_sigma c fine)
+    ∙ ap (λ b. cond b [ 0x3C2 ] (to_lowercase c)) (and_false final) ∙ low_is c fine
+
+low_step : (b : Bool) (last : Kind) (c : ℕ) (rest : List ℕ) → stays_low c ≡ true →
+    writes (camel b) true true last (c ∷ rest) ≡ c ∷ writes (camel b) true true (last_cased last (kind c)) rest
+low_step b last c rest fine =
+    let now = last_cased last (kind c) in
+    let later = writes (camel b) true true now rest in
+    let letter : is_separator (kind c) ≡ false = grind_qf only fine in
+    let not_upper : is_upper (kind c) ≡ false = grind_qf only fine in
+    let goes : starts_word last c rest ≡ false = grind_qf only not_upper in
+      ap
+        (λ it.
+          cond it (writes (camel b) true false Kind.Uncased rest)
+            (cond (starts_word last c rest) (one true (ends now rest) c ++ later)
+              (one false (ends now rest) c ++ later)))
+        letter
+      ∙ ap (λ it. cond it (one true (ends now rest) c ++ later) (one false (ends now rest) c ++ later)) goes
+      ∙ ap (λ it. it ++ later) (low_alone c (ends now rest) fine)
+
+capital_step : (b : Bool) (last : Kind) (c : ℕ) (rest : List ℕ) → capital c ≡ true →
+    writes (camel b) true true last (c ∷ rest)
+      ≡ cond (starts_word last c rest) (c ∷ writes (camel b) true true (last_cased last (kind c)) rest)
+          (one false (ends (last_cased last (kind c)) rest) c
+            ++ writes (camel b) true true (last_cased last (kind c)) rest)
+capital_step b last c rest fine =
+    let now = last_cased last (kind c) in
+    let later = writes (camel b) true true now rest in
+    let letter : is_separator (kind c) ≡ false = go (kind c) (grind_qf only fine) in
+    let same : to_uppercase c ≡ [ c ] = just_is c (to_uppercase c) (grind_qf only fine) in
+      ap
+        (λ it.
+          cond it (writes (camel b) true false Kind.Uncased rest)
+            (cond (starts_word last c rest) (one true (ends now rest) c ++ later)
+              (one false (ends now rest) c ++ later)))
+        letter
+      ∙ ap (λ it. cond (starts_word last c rest) (it ++ later) (one false (ends now rest) c ++ later)) same
+  where
+    go : (k : Kind) → is_upper k ≡ true → is_separator k ≡ false
+    go Kind.Separator clash = absurd (cc only clash)
+    go Kind.Uncased _ = refl
+    go Kind.Lower _ = refl
+    go Kind.Upper _ = refl
+
+second : (b : Bool) (last : Kind) (text : List ℕ) → all stays text ≡ true →
+    (writes (camel b) true true last text ≡ text) ↔ (capitals_start last text ≡ true)
+second b last [] _ = (λ _. refl, λ _. refl)
+second b last (c ∷ rest) fine =
+    go (stays_low c) refl (second b (last_cased last (kind c)) rest (grind_qf only fine))
+  where
+    later : List ℕ
+    later = writes (camel b) true true (last_cased last (kind c)) rest
+    go : (low : Bool) → stays_low c ≡ low →
+        (later ≡ rest) ↔ (capitals_start (last_cased last (kind c)) rest ≡ true) →
+        (writes (camel b) true true last (c ∷ rest) ≡ c ∷ rest) ↔ (capitals_start last (c ∷ rest) ≡ true)
+    go true low (to, from) =
+        let not_upper : is_upper (kind c) ≡ false = grind_qf only low in
+        let step = low_step b last c rest low in
+          (λ same.
+            let others : later ≡ rest = cc only (sym step ∙ same) in
+            let found = to others in
+              grind_qf only (not_upper, found),
+          λ found. step ∙ ap (λ it. c ∷ it) (from (grind_qf only found)))
+    go false other (to, from) =
+        let upper : capital c ≡ true = grind_qf only (other, fine) in
+          starts (starts_word last c rest) refl upper (capital_step b last c rest upper) to from
+      where
+        starts : (s : Bool) → starts_word last c rest ≡ s → capital c ≡ true →
+            writes (camel b) true true last (c ∷ rest)
+              ≡ cond (starts_word last c rest) (c ∷ later)
+                  (one false (ends (last_cased last (kind c)) rest) c ++ later) →
+            (later ≡ rest → capitals_start (last_cased last (kind c)) rest ≡ true) →
+            (capitals_start (last_cased last (kind c)) rest ≡ true → later ≡ rest) →
+            (writes (camel b) true true last (c ∷ rest) ≡ c ∷ rest) ↔ (capitals_start last (c ∷ rest) ≡ true)
+        starts true is upper step to from =
+            let now : writes (camel b) true true last (c ∷ rest) ≡ c ∷ later =
+              step
+              ∙ ap (λ s. cond s (c ∷ later) (one false (ends (last_cased last (kind c)) rest) c ++ later)) is in
+              (λ same.
+                let others : later ≡ rest = cc only (sym now ∙ same) in
+                let found = to others in
+                  grind_qf only (is, found),
+              λ found. now ∙ ap (λ it. c ∷ it) (from (grind_qf only found)))
+        starts false is upper step to from =
+            let now : writes (camel b) true true last (c ∷ rest)
+                ≡ one false (ends (last_cased last (kind c)) rest) c ++ later =
+              step
+              ∙ ap (λ s. cond s (c ∷ later) (one false (ends (last_cased last (kind c)) rest) c ++ later)) is in
+            let is_capital : is_upper (kind c) ≡ true = grind_qf only upper in
+              (λ same. absurd (changes c (ends (last_cased last (kind c)) rest) later rest upper (sym now ∙ same)),
+              λ found. absurd (grind_qf only (found, is, is_capital)))
+
+-- ---- What a camel case writes
+
+stays_all : (word : List ℕ) → all stays_low word ≡ true → all stays word ≡ true
+stays_all [] _ = refl
+stays_all (c ∷ rest) fine = let later : all stays rest ≡ true = stays_all rest (grind_qf only fine) in
+      grind_qf only (fine, later)
+
+only_low : (word : List ℕ) → all (good settles_title) word ≡ true → all (good settles_low) word ≡ true
+only_low [] _ = refl
+only_low (c ∷ word) fine =
+    let later : all (good settles_low) word ≡ true = only_low word (grind_qf only fine) in
+      grind_qf only (fine, later)
+
+-- The capital and the rest of a word.
+capital_word : (c : ℕ) (rest : List ℕ) → all (good settles_title) (c ∷ rest) ≡ true →
+    (d : ℕ) × (later : List ℕ) × (capitalized (c ∷ rest) ≡ d ∷ later) × (stays_first d ≡ true)
+      × (all stays later ≡ true)
+capital_word c rest fine =
+    let (d, more, is, first, others) = one_first (to_uppercase c) (grind_qf only fine) in
+      (d, more ++ lowered rest, ap (λ it. it ++ lowered rest) is, first,
+      stays_all (more ++ lowered rest)
+        (all_both stays_low more (lowered rest) others (lowered_stays rest (only_low rest (grind_qf only fine)))))
+
+first_stays : (d : ℕ) → stays_first d ≡ true → stays d ≡ true
+first_stays d fine = go (stays_low d) refl
+  where
+    go : (b : Bool) → stays_low d ≡ b → (b || capital d) ≡ true
+    go true _ = refl
+    go false is = grind_qf only (fine, is)
+
+and_then : (one more : List ℕ) → all stays one ≡ true → all stays more ≡ true → all stays ((one ++ []) ++ more) ≡ true
+and_then one more first second =
+    all_both stays (one ++ []) more (ap (all stays) (append-nil one) ∙ first) second
+
+first_is : (d : ℕ) → stays_first d ≡ true → to_uppercase d ≡ [ d ]
+first_is d fine = just_is d (to_uppercase d) (grind_qf only fine)
+
+low_letter : (d : ℕ) → stays_low d ≡ true → is_separator (kind d) ≡ false
+low_letter d fine = grind_qf only fine
+
+capitals_stay : (words : List (List ℕ)) → all_good settles_title words ≡ true →
+    all stays (joined [] (map capitalized words)) ≡ true
+capitals_stay [] _ = refl
+capitals_stay ([] ∷ _) clash = absurd (cc only clash)
+capitals_stay ((c ∷ word) ∷ []) fine =
+    let (d, later, is, first, others) = capital_word c word (grind_qf only fine) in
+      ap (all stays) is ∙ (λ i. first_stays d first i && others i)
+capitals_stay ((c ∷ word) ∷ next ∷ rest) fine =
+    let (d, later, is, first, others) = capital_word c word (grind_qf only fine) in
+    let more = capitals_stay (next ∷ rest) (grind_qf only fine) in
+      ap (λ it. all stays ((it ++ []) ++ joined [] (map capitalized (next ∷ rest)))) is
+      ∙ and_then (d ∷ later) (joined [] (map capitalized (next ∷ rest))) (λ i. first_stays d first i && others i) more
+
+lowered_first : (c : ℕ) (rest : List ℕ) → all (good settles_title) (c ∷ rest) ≡ true →
+    (d : ℕ) × (later : List ℕ) × (lowered (c ∷ rest) ≡ d ∷ later) × (stays_low d ≡ true) × (all stays later ≡ true)
+lowered_first c rest fine =
+    go (lowered (c ∷ rest)) (lowered_stays (c ∷ rest) (only_low (c ∷ rest) fine)) (some_word c rest)
+  where
+    some_word : (c : ℕ) (rest : List ℕ) → is_empty (lowered (c ∷ rest)) ≡ false
+    some_word c rest = lowered_some (c ∷ rest) refl
+    go : (word : List ℕ) → all stays_low word ≡ true → is_empty word ≡ false →
+        (d : ℕ) × (later : List ℕ) × (word ≡ d ∷ later) × (stays_low d ≡ true) × (all stays later ≡ true)
+    go [] _ clash = absurd (cc only clash)
+    go (d ∷ later) low _ = (d, later, refl, grind_qf only low, stays_all later (grind_qf only low))
+
+-- ---- The whole result, a second time
+
+-- Its first character stays as it is.
+abbrev Starts : (b : Bool) → List ℕ → Type 0
+Starts _ [] = Unit {0}
+Starts b (d ∷ _) = (is_separator (kind d) ≡ false) × ((final : Bool) → one b final d ≡ [ d ])
+
+again : (b : Bool) (result : List ℕ) → Starts b result → all stays result ≡ true →
+    (converted (camel b) result ≡ result) ↔ (finds_all result ≡ true)
+again b [] _ _ = (λ _. refl, λ _. refl)
+again b (d ∷ rest) (letter, same) fine =
+    let now = last_cased Kind.Uncased (kind d) in
+    let later = writes (camel b) true true now rest in
+    let step : converted (camel b) (d ∷ rest) ≡ d ∷ later =
+      ap (λ it. cond it (writes (camel b) false false Kind.Uncased rest) (one b (ends now rest) d ++ later)) letter
+      ∙ ap (λ it. it ++ later) (same (ends now rest)) in
+    let (to, from) = second b now rest (grind_qf only fine) in
+      (λ whole. to (cc only (sym step ∙ whole)), λ found. step ∙ ap (λ it. d ∷ it) (from found))
+
+upper_result : (words : List (List ℕ)) → all_good settles_title words ≡ true →
+    Starts true (joined [] (map capitalized words)) × (all stays (joined [] (map capitalized words)) ≡ true)
+upper_result [] _ = (tt, refl)
+upper_result ([] ∷ _) clash = absurd (cc only clash)
+upper_result ((c ∷ word) ∷ []) fine =
+    let (d, later, is, first, others) = capital_word c word (grind_qf only fine) in
+      (subst (Starts true) (sym is) (letter_first d first, λ _. first_is d first),
+      capitals_stay ((c ∷ word) ∷ []) fine)
+upper_result ((c ∷ word) ∷ next ∷ rest) fine =
+    let (d, later, is, first, others) = capital_word c word (grind_qf only fine) in
+      (subst (λ it. Starts true ((it ++ []) ++ joined [] (map capitalized (next ∷ rest)))) (sym is)
+        (letter_first d first, λ _. first_is d first),
+      capitals_stay ((c ∷ word) ∷ next ∷ rest) fine)
+
+lower_result : (words : List (List ℕ)) → all_good settles_title words ≡ true →
+    Starts false (joined [] (first_lowered words)) × (all stays (joined [] (first_lowered words)) ≡ true)
+lower_result [] _ = (tt, refl)
+lower_result ([] ∷ _) clash = absurd (cc only clash)
+lower_result ((c ∷ word) ∷ []) fine =
+    let (d, later, is, first, others) = lowered_first c word (grind_qf only fine) in
+      (subst (Starts false) (sym is) (low_letter d first, λ final. low_alone d final first),
+      ap (all stays) is ∙ (λ i. (first i || capital d) && others i))
+lower_result ((c ∷ word) ∷ next ∷ rest) fine =
+    let (d, later, is, first, others) = lowered_first c word (grind_qf only fine) in
+    let more = joined [] (map capitalized (next ∷ rest)) in
+      (subst (λ it. Starts false ((it ++ []) ++ more)) (sym is)
+        (low_letter d first, λ final. low_alone d final first),
+      ap (λ it. all stays ((it ++ []) ++ more)) is
+      ∙ and_then (d ∷ later) more (λ i. (first i || capital d) && others i)
+          (capitals_stay (next ∷ rest) (grind_qf only fine)))
+
+-- ---- The laws
+
+upper_is : (text : List ℕ) → converted (camel true) text ≡ upper_camel_case text
+upper_is = all_alike (camel true) capitalized capitalized_is capitalized_is
+
+lower_is : (text : List ℕ) → converted (camel false) text ≡ lower_camel_case text
+lower_is = first_apart (camel false) capitalized_is lowered_is
+
+pub upper_camel_twice : (text : List ℕ) → settled settles_title text ≡ true →
+    (upper_camel_case (upper_camel_case text) ≡ upper_camel_case text) ↔ (finds_all (upper_camel_case text) ≡ true)
+upper_camel_twice text fine =
+    let result = upper_camel_case text in
+    let (starts, stay) = upper_result (words text) (words_good settles_title text fine) in
+    let (to, from) = again true result starts stay in
+      (λ same. to (upper_is result ∙ same), λ found. sym (upper_is result) ∙ from found)
+
+pub lower_camel_twice : (text : List ℕ) → settled settles_title text ≡ true →
+    (lower_camel_case (lower_camel_case text) ≡ lower_camel_case text) ↔ (finds_all (lower_camel_case text) ≡ true)
+lower_camel_twice text fine =
+    let result = lower_camel_case text in
+    let (starts, stay) = lower_result (words text) (words_good settles_title text fine) in
+    let (to, from) = again false result starts stay in
+      (λ same. to (lower_is result ∙ same), λ found. sym (lower_is result) ∙ from found)
+
+pub upper_camel_ascii : (text : List ℕ) → is_ascii text →
+    (upper_camel_case (upper_camel_case text) ≡ upper_camel_case text) ↔ (finds_all (upper_camel_case text) ≡ true)
+upper_camel_ascii text small = upper_camel_twice text (ascii_settles_title text small)
+
+pub lower_camel_ascii : (text : List ℕ) → is_ascii text →
+    (lower_camel_case (lower_camel_case text) ≡ lower_camel_case text) ↔ (finds_all (lower_camel_case text) ≡ true)
+lower_camel_ascii text small = lower_camel_twice text (ascii_settles_title text small)

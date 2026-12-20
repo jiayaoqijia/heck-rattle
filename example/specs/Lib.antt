@@ -1,0 +1,11 @@
+-- Copyright 2026 The heck-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from Prim.Native.Nat use ℕ
+from Rattle.heck.specs use on_bytes, snake_case
+from std.List use List, [], ◌++◌, ◌∷◌
+
+-- Each name in snake case, with a line feed after it.
+abbrev pub lines : List (List ℕ) → List ℕ
+lines [] = []
+lines (name ∷ rest) = on_bytes snake_case name ++ [ 10 ] ++ lines rest

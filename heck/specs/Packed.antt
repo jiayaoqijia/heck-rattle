@@ -1,0 +1,43 @@
+-- Copyright 2026 The heck-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- For the contracts of private functions. A reader can skip these.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌/◌, ◌<◌
+from native.Bool use eqb, leb, ltb
+from native.List use get_or, length
+from std.Bool use Bool, cond, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Path use ◌≡◌
+
+-- Each key is greater than the one before.
+abbrev pub rising : (bound : ℕ) → List ℕ → Bool
+rising _ [] = true
+rising bound (key ∷ rest) = leb bound key && rising (key + 1) rest
+
+-- The runs as the definition has them, from the two tables of the code.
+abbrev pub unpacked : (runs targets : List ℕ) → List (ℕ × ℕ × ℕ × ℕ)
+unpacked (run ∷ runs) (target ∷ targets) =
+    (run / 512, run / 512 + run % 256, 1 + run / 256 % 2, target) ∷ unpacked runs targets
+unpacked _ _ = []
+
+-- The runs are in order from `bound`, and all that they give are characters.
+abbrev pub in_order : (bound : ℕ) → List (ℕ × ℕ × ℕ × ℕ) → Bool
+in_order _ [] = true
+in_order bound ((first, last, step, target) ∷ rest) =
+    leb bound first
+    && (ltb (target + last) (first + 0xD800) || (leb 0xE000 target && ltb (target + last) (first + 0x11_0000)))
+    && in_order (last + 1) rest
+
+abbrev pub Fine : (runs targets : List ℕ) → Type 0
+Fine runs targets =
+    (length targets ≡ length runs) × 0 < length runs × (rising 0 runs ≡ true)
+    × (in_order 0 (unpacked runs targets) ≡ true)
+
+-- The same for the characters that become two or three others. A last 0 stands for nothing.
+abbrev pub trimmed : List ℕ → List ℕ
+trimmed targets = cond (eqb (get_or targets 2 0) 0) [ get_or targets 0 0, get_or targets 1 0 ] targets
+
+abbrev pub long_unpacked : (keys : List ℕ) (targets : List (List ℕ)) → List (ℕ × List ℕ)
+long_unpacked (key ∷ keys) (own ∷ targets) = (key, trimmed own) ∷ long_unpacked keys targets
+long_unpacked _ _ = []

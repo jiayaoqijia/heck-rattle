@@ -1,0 +1,123 @@
+-- Copyright 2026 The heck-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Known texts, computed with the definitions here. `refl` proves that both sides compute to the same.
+
+from Prim.Native.Char use code
+from Prim.Native.Nat use ℕ
+use Prim.Native.String as string
+from Prim.Native.String use String
+from Rattle.heck.specs use
+    kebab_case, lower_camel_case, shouty_kebab_case, shouty_snake_case, snake_case, title_case, train_case,
+    upper_camel_case
+from Rattle.heck.specs.Tables use
+    alphanumeric_ranges, lowercase_ranges, to_lowercase_long, to_lowercase_runs, to_uppercase_long, to_uppercase_runs,
+    uppercase_ranges
+from Rattle.heck.specs.Words use words
+from std.List use List, [], ◌∷◌
+from std.Path use refl, ◌≡◌
+
+-- The numbers of the characters.
+abbrev pub text : String → List ℕ
+text string.[] = []
+text (c string.∷ rest) = code c ∷ text rest
+
+-- ---- Words
+
+-- With a lowercase letter after it, the last of several capitals starts a word. Digits belong to the word before them.
+some_words : words (text "XMLHttpRequest, HTTPServer2Config") ≡ [
+      text "XML", text "Http", text "Request", text "HTTP", text "Server2", text "Config"
+    ]
+unfolding alphanumeric_ranges lowercase_ranges uppercase_ranges
+some_words = refl
+
+-- The case is that of the last letter that has one, also across digits and letters without case. Here the C isn't
+-- followed by a lowercase letter, so it starts no word.
+uncased : words (text "A我Bc aB1C2d") ≡ [ text "A我", text "Bc", text "a", text "B1C2d" ]
+unfolding alphanumeric_ranges lowercase_ranges uppercase_ranges
+uncased = refl
+
+-- ---- The conversions
+
+snake : snake_case (text "XMLHttpRequest") ≡ text "xml_http_request"
+unfolding
+    alphanumeric_ranges lowercase_ranges to_lowercase_long to_lowercase_runs uppercase_ranges
+snake = refl
+
+kebab : kebab_case (text "XMLHttpRequest") ≡ text "xml-http-request"
+unfolding
+    alphanumeric_ranges lowercase_ranges to_lowercase_long to_lowercase_runs uppercase_ranges
+kebab = refl
+
+shouty_snake : shouty_snake_case (text "XMLHttpRequest") ≡ text "XML_HTTP_REQUEST"
+unfolding alphanumeric_ranges lowercase_ranges to_uppercase_long to_uppercase_runs uppercase_ranges
+shouty_snake = refl
+
+shouty_kebab : shouty_kebab_case (text "XMLHttpRequest") ≡ text "XML-HTTP-REQUEST"
+unfolding alphanumeric_ranges lowercase_ranges to_uppercase_long to_uppercase_runs uppercase_ranges
+shouty_kebab = refl
+
+title : title_case (text "XMLHttpRequest") ≡ text "Xml Http Request"
+unfolding
+    alphanumeric_ranges lowercase_ranges to_lowercase_long to_lowercase_runs to_uppercase_long to_uppercase_runs
+    uppercase_ranges
+title = refl
+
+train : train_case (text "XMLHttpRequest") ≡ text "Xml-Http-Request"
+unfolding
+    alphanumeric_ranges lowercase_ranges to_lowercase_long to_lowercase_runs to_uppercase_long to_uppercase_runs
+    uppercase_ranges
+train = refl
+
+upper_camel : upper_camel_case (text "xml_http_request") ≡ text "XmlHttpRequest"
+unfolding
+    alphanumeric_ranges lowercase_ranges to_lowercase_long to_lowercase_runs to_uppercase_long to_uppercase_runs
+    uppercase_ranges
+upper_camel = refl
+
+lower_camel : lower_camel_case (text "xml_http_request") ≡ text "xmlHttpRequest"
+unfolding
+    alphanumeric_ranges lowercase_ranges to_lowercase_long to_lowercase_runs to_uppercase_long to_uppercase_runs
+    uppercase_ranges
+lower_camel = refl
+
+-- A sigma at the end of a word, but not inside one.
+sigma : snake_case (text "ΟΔΟΣ ΣΑΣ") ≡ text "οδος_σας"
+unfolding alphanumeric_ranges lowercase_ranges to_lowercase_long to_lowercase_runs uppercase_ranges
+sigma = refl
+
+-- ---- Where a second conversion changes the result
+
+-- 0x307 is the dot of İ, which isn't a letter.
+dotted : (snake_case (text "İa") ≡ [ 0x69, 0x307, 0x61 ]) × (snake_case [ 0x69, 0x307, 0x61 ] ≡ text "i_a")
+unfolding alphanumeric_ranges lowercase_ranges to_lowercase_long to_lowercase_runs uppercase_ranges
+dotted = (refl, refl)
+
+-- ℂ has no lowercase, so it's still a capital after an "a".
+no_lowercase : (snake_case (text "Aℂ") ≡ text "aℂ") × (snake_case (text "aℂ") ≡ text "a_ℂ")
+unfolding alphanumeric_ranges lowercase_ranges to_lowercase_long to_lowercase_runs uppercase_ranges
+no_lowercase = (refl, refl)
+
+-- ª has no uppercase.
+no_uppercase : (shouty_snake_case (text "ªa") ≡ text "ªA") × (shouty_snake_case (text "ªA") ≡ text "ª_A")
+unfolding alphanumeric_ranges lowercase_ranges to_uppercase_long to_uppercase_runs uppercase_ranges
+no_uppercase = (refl, refl)
+
+two_capitals : (title_case (text "ß") ≡ text "SS") × (title_case (text "SS") ≡ text "Ss")
+unfolding
+    alphanumeric_ranges lowercase_ranges to_lowercase_long to_lowercase_runs to_uppercase_long to_uppercase_runs
+    uppercase_ranges
+two_capitals = (refl, refl)
+
+-- Here ASCII is enough.
+one_letter_words : (upper_camel_case (text "a b") ≡ text "AB") × (upper_camel_case (text "AB") ≡ text "Ab")
+unfolding
+    alphanumeric_ranges lowercase_ranges to_lowercase_long to_lowercase_runs to_uppercase_long to_uppercase_runs
+    uppercase_ranges
+one_letter_words = (refl, refl)
+
+after_a_digit : (lower_camel_case (text "1 a") ≡ text "1A") × (lower_camel_case (text "1A") ≡ text "1a")
+unfolding
+    alphanumeric_ranges lowercase_ranges to_lowercase_long to_lowercase_runs to_uppercase_long to_uppercase_runs
+    uppercase_ranges
+after_a_digit = (refl, refl)

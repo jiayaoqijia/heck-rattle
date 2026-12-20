@@ -1,0 +1,226 @@
+-- Copyright 2026 The heck-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- One pass over the text gives the words in their case, joined.
+
+from Prim.Native.Nat use ℕ
+from Rattle.heck.specs use capitalized, first_lowered, joined, lowered, uppered
+from Rattle.heck.specs.Steps use between, converted, ends, one, writes
+from Rattle.heck.specs.Unicode use is_separator, is_upper, kind, to_lowercase, to_uppercase
+from Rattle.heck.specs.Words use last_cased, split, starts_word, words
+from Rattle.heck.types use convert-Style as Style, unicode-Kind as Kind
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], append-nil, append_assoc, map, ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- A word in its case
+
+abbrev pub is_empty : List ℕ → Bool
+is_empty [] = true
+is_empty (_ ∷ _) = false
+
+-- `ended` says whether the last character is known to be the last.
+abbrev pub cased : (upper rest_upper ended : Bool) → List ℕ → List ℕ
+cased _ _ _ [] = []
+cased upper rest_upper ended (c ∷ word) =
+    one upper (ended && is_empty word) c ++ cased rest_upper rest_upper ended word
+
+and_false : (b : Bool) → (b && false) ≡ false
+and_false true = refl
+and_false false = refl
+
+and_true : (b : Bool) → (b && true) ≡ b
+and_true true = refl
+and_true false = refl
+
+more : (upper ended : Bool) (c : ℕ) (word : List ℕ) →
+    cased upper upper ended (word ++ [ c ]) ≡ cased upper upper false word ++ one upper ended c
+more upper ended c [] = append-nil (one upper (ended && true) c) ∙ ap (λ b. one upper b c) (and_true ended)
+more upper ended c (x ∷ []) =
+    ap (λ b. one upper b x ++ (one upper (ended && true) c ++ [])) (and_false ended)
+    ∙ ap (λ it. one upper false x ++ it) (more upper ended c [])
+    ∙ ap (λ it. it ++ one upper ended c) (sym (append-nil (one upper false x)))
+more upper ended c (x ∷ y ∷ word) =
+    ap (λ b. one upper b x ++ cased upper upper ended (y ∷ (word ++ [ c ]))) (and_false ended)
+    ∙ ap (λ it. one upper false x ++ it) (more upper ended c (y ∷ word))
+    ∙ sym (append_assoc (one upper false x) (cased upper upper false (y ∷ word)) (one upper ended c))
+
+not_empty : (word : List ℕ) (c : ℕ) → is_empty (word ++ [ c ]) ≡ false
+not_empty [] c = refl
+not_empty (_ ∷ _) c = refl
+
+grown : (upper rest_upper ended : Bool) (x : ℕ) (word : List ℕ) (c : ℕ) →
+    cased upper rest_upper ended (x ∷ (word ++ [ c ]))
+      ≡ cased upper rest_upper false (x ∷ word) ++ one rest_upper ended c
+grown upper rest_upper ended x word c =
+    ap (λ b. one upper (ended && b) x ++ cased rest_upper rest_upper ended (word ++ [ c ])) (not_empty word c)
+    ∙ ap (λ b. one upper b x ++ cased rest_upper rest_upper ended (word ++ [ c ])) (and_false ended)
+    ∙ ap (λ it. one upper false x ++ it) (more rest_upper ended c word)
+    ∙ sym (append_assoc (one upper false x) (cased rest_upper rest_upper false word) (one rest_upper ended c))
+
+-- ---- All words
+
+abbrev pub lead : Style → (started : Bool) → List ℕ
+lead style started = cond started (between style.separator) []
+
+abbrev pub first_upper : Style → (started : Bool) → Bool
+first_upper style started = cond started style.words_upper style.starts_upper
+
+abbrev pub put : Style → (started : Bool) → List (List ℕ) → List ℕ
+put _ _ [] = []
+put style started (word ∷ rest) =
+    lead style started ++ cased (first_upper style started) style.rest_upper true word ++ put style true rest
+
+-- Between two words, and inside one that starts with `x`.
+abbrev Outside : Style → List ℕ → Type 0
+Outside style text =
+    (started : Bool) → writes style started false Kind.Uncased text ≡ put style started (split [] Kind.Uncased text)
+
+abbrev Inside : Style → List ℕ → Type 0
+Inside style text =
+    (started : Bool) (last : Kind) (x : ℕ) (word : List ℕ) →
+      lead style started ++ cased (first_upper style started) style.rest_upper (ends last text) (x ∷ word)
+        ++ writes style true true last text
+      ≡ put style started (split (x ∷ word) last text)
+
+single : (upper rest_upper ended : Bool) (c : ℕ) → cased upper rest_upper ended [ c ] ≡ one upper ended c
+single upper _ ended c = append-nil (one upper (ended && true) c) ∙ ap (λ b. one upper b c) (and_true ended)
+
+upper_counts : (last now : Kind) (b : Bool) → (is_upper now && b) ≡ true → last_cased last now ≡ now
+upper_counts _ Kind.Separator _ clash = absurd (cc only clash)
+upper_counts _ Kind.Uncased _ clash = absurd (cc only clash)
+upper_counts _ Kind.Lower _ clash = absurd (cc only clash)
+upper_counts _ Kind.Upper _ _ = refl
+
+outside : (style : Style) (c : ℕ) (rest : List ℕ) → Outside style rest → Inside style rest → Outside style (c ∷ rest)
+outside style c rest out inside started =
+    go (is_separator (kind c)) (starts_word Kind.Uncased c rest) (and_false (is_upper (kind c)))
+  where
+    now : Kind
+    now = last_cased Kind.Uncased (kind c)
+    go : (b s : Bool) → s ≡ false →
+        cond b (writes style started false Kind.Uncased rest)
+          (lead style started ++ one (first_upper style started) (ends (last_cased Kind.Uncased (kind c)) rest) c
+            ++ writes style true true (last_cased Kind.Uncased (kind c)) rest)
+        ≡ put style started
+            (cond b (split [] Kind.Uncased rest)
+              (cond s (split [ c ] (kind c) rest) (split [ c ] (last_cased Kind.Uncased (kind c)) rest)))
+    go true _ _ = out started
+    go false true clash = absurd (cc only clash)
+    go false false _ =
+        ap
+            (λ it. lead style started ++ it ++ writes style true true (last_cased Kind.Uncased (kind c)) rest)
+            (sym (single (first_upper style started) style.rest_upper (ends (last_cased Kind.Uncased (kind c)) rest) c))
+        ∙ inside started (last_cased Kind.Uncased (kind c)) c []
+
+inside : (style : Style) (c : ℕ) (rest : List ℕ) → Outside style rest → Inside style rest → Inside style (c ∷ rest)
+inside style c rest out in_rest started last x word = go (is_separator (kind c)) (starts_word last c rest) refl
+  where
+    go : (b s : Bool) → starts_word last c rest ≡ s →
+        lead style started ++ cased (first_upper style started) style.rest_upper (b || s) (x ∷ word)
+          ++ cond b (writes style true false Kind.Uncased rest)
+              (cond s
+                (between style.separator ++ one style.words_upper (ends (last_cased last (kind c)) rest) c
+                  ++ writes style true true (last_cased last (kind c)) rest)
+                (one style.rest_upper (ends (last_cased last (kind c)) rest) c
+                  ++ writes style true true (last_cased last (kind c)) rest))
+        ≡ put style started
+            (cond b ((x ∷ word) ∷ split [] Kind.Uncased rest)
+              (cond s ((x ∷ word) ∷ split [ c ] (kind c) rest)
+                (split (x ∷ (word ++ [ c ])) (last_cased last (kind c)) rest)))
+    go true _ _ =
+        ap
+          (λ it. lead style started ++ cased (first_upper style started) style.rest_upper true (x ∷ word) ++ it)
+          (out true)
+    go false true is =
+        ap
+          (λ it. lead style started ++ cased (first_upper style started) style.rest_upper true (x ∷ word) ++ it)
+          (ap
+              (λ k. between style.separator ++ one style.words_upper (ends k rest) c ++ writes style true true k rest)
+              (upper_counts last (kind c) _ is)
+            ∙ ap (λ it. between style.separator ++ it ++ writes style true true (kind c) rest)
+                (sym (single style.words_upper style.rest_upper (ends (kind c) rest) c))
+            ∙ in_rest true (kind c) c [])
+    go false false _ =
+        let now = last_cased last (kind c) in
+        let before = lead style started in
+        let so_far = cased (first_upper style started) style.rest_upper false (x ∷ word) in
+        let this = one style.rest_upper (ends now rest) c in
+        let later = writes style true true now rest in
+          sym (append_assoc (before ++ so_far) this later)
+          ∙ ap (λ it. it ++ later) (append_assoc before so_far this)
+          ∙ ap (λ it. before ++ it ++ later)
+              (sym (grown (first_upper style started) style.rest_upper (ends now rest) x word c))
+          ∙ in_rest started now x (word ++ [ c ])
+
+passes : (style : Style) (text : List ℕ) → Outside style text × Inside style text
+passes style [] = (λ _. refl, λ _ _ _ _. refl)
+passes style (c ∷ rest) =
+    let (out, in_rest) = passes style rest in
+      (outside style c rest out in_rest, inside style c rest out in_rest)
+
+pub converted_is : (style : Style) (text : List ℕ) → converted style text ≡ put style false (words text)
+converted_is style text = (passes style text).0 false
+
+-- ---- The cases of a word, and the words joined
+
+pub uppered_is : (word : List ℕ) → cased true true true word ≡ uppered word
+uppered_is [] = refl
+uppered_is (c ∷ word) = ap (λ it. to_uppercase c ++ it) (uppered_is word)
+
+pub lowered_is : (word : List ℕ) → cased false false true word ≡ lowered word
+lowered_is [] = refl
+lowered_is (c ∷ []) = append-nil (one false true c)
+lowered_is (c ∷ d ∷ word) = ap (λ it. to_lowercase c ++ it) (lowered_is (d ∷ word))
+
+pub capitalized_is : (word : List ℕ) → cased true false true word ≡ capitalized word
+capitalized_is [] = refl
+capitalized_is (c ∷ word) = ap (λ it. to_uppercase c ++ it) (lowered_is word)
+
+abbrev after : (separator : List ℕ) → List (List ℕ) → List ℕ
+after _ [] = []
+after separator (word ∷ rest) = separator ++ joined separator (word ∷ rest)
+
+joined_after : (separator word : List ℕ) (rest : List (List ℕ)) →
+    joined separator (word ∷ rest) ≡ word ++ after separator rest
+joined_after separator word [] = sym (append-nil word)
+joined_after separator word (next ∷ rest) = append_assoc word separator (joined separator (next ∷ rest))
+
+put_after : (style : Style) (f : List ℕ → List ℕ) →
+    ((word : List ℕ) → cased style.words_upper style.rest_upper true word ≡ f word) → (rest : List (List ℕ)) →
+    put style true rest ≡ after (between style.separator) (map f rest)
+put_after style f same [] = refl
+put_after style f same (word ∷ rest) =
+    let separator = between style.separator in
+      (λ i. separator ++ same word i ++ put_after style f same rest i)
+      ∙ append_assoc separator (f word) (after separator (map f rest))
+      ∙ ap (λ it. separator ++ it) (sym (joined_after separator (f word) (map f rest)))
+
+put_first : (style : Style) (f first : List ℕ → List ℕ) →
+    ((word : List ℕ) → cased style.words_upper style.rest_upper true word ≡ f word) →
+    ((word : List ℕ) → cased style.starts_upper style.rest_upper true word ≡ first word) →
+    (word : List ℕ) (rest : List (List ℕ)) →
+    put style false (word ∷ rest) ≡ joined (between style.separator) (first word ∷ map f rest)
+put_first style f first same same_first word rest =
+    (λ i. same_first word i ++ put_after style f same rest i)
+    ∙ sym (joined_after (between style.separator) (first word) (map f rest))
+
+pub all_alike : (style : Style) (f : List ℕ → List ℕ) →
+    ((word : List ℕ) → cased style.words_upper style.rest_upper true word ≡ f word) →
+    ((word : List ℕ) → cased style.starts_upper style.rest_upper true word ≡ f word) → (text : List ℕ) →
+    converted style text ≡ joined (between style.separator) (map f (words text))
+all_alike style f same same_first text = converted_is style text ∙ go (words text)
+  where
+    go : (all : List (List ℕ)) → put style false all ≡ joined (between style.separator) (map f all)
+    go [] = refl
+    go (word ∷ rest) = put_first style f f same same_first word rest
+
+pub first_apart : (style : Style) →
+    ((word : List ℕ) → cased style.words_upper style.rest_upper true word ≡ capitalized word) →
+    ((word : List ℕ) → cased style.starts_upper style.rest_upper true word ≡ lowered word) → (text : List ℕ) →
+    converted style text ≡ joined (between style.separator) (first_lowered (words text))
+first_apart style same same_first text = converted_is style text ∙ go (words text)
+  where
+    go : (all : List (List ℕ)) → put style false all ≡ joined (between style.separator) (first_lowered all)
+    go [] = refl
+    go (word ∷ rest) = put_first style capitalized lowered same same_first word rest

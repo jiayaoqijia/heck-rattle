@@ -1,0 +1,155 @@
+-- Copyright 2026 The heck-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- One step of the loop in `convert` writes what `writes` says.
+
+from Prim.Native.Nat use ℕ
+from Rattle.core.specs.Lemmas.Text.Characters use characters_back, has_its_characters
+from Rattle.core.specs.Lemmas.Text.Utf8 use took_first, utf8_after
+from Rattle.core.specs.Text.Characters use characters_of
+from Rattle.core.specs.Text.Utf8 use IsFirst, IsUtf8, encode, encode_all
+from Rattle.heck.specs.Steps use between, ends, ends_after_upper, one, starts_by, writes
+from Rattle.heck.specs.Tables use alphanumeric_ranges, lowercase_ranges, uppercase_ranges
+from Rattle.heck.specs.Unicode use is_separator, kind
+from Rattle.heck.specs.Words use kind_of_first, last_cased
+from Rattle.heck.types use convert-Style as Style, unicode-Kind as Kind
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, not, true, ◌||◌
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- Characters of a text
+
+-- What `next` takes from a text is the first of its characters.
+pub first_of : (text : List ℕ) (c : ℕ) (rest : List ℕ) → IsUtf8 text → IsFirst text c rest →
+    IsUtf8 rest × (characters_of text ≡ c ∷ characters_of rest)
+first_of text c rest utf8 first =
+    let all = has_its_characters text utf8 in
+    let (later, scalars, is_rest, is_all) =
+      took_first (characters_of text) c rest all.0 (first.0, sym all.1 ∙ first.1) in
+      (utf8_after c rest first utf8,
+      is_all ∙ ap (λ it. c ∷ it) (sym (ap characters_of is_rest ∙ characters_back later scalars)))
+
+pub encode_both : (one two : List ℕ) → encode_all (one ++ two) ≡ encode_all one ++ encode_all two
+encode_both [] two = refl
+encode_both (c ∷ one) two =
+    ap (λ it. encode c ++ it) (encode_both one two) ∙ sym (append_assoc (encode c) (encode_all one) (encode_all two))
+
+-- ---- Whether a character is the last of its word
+
+-- The kind of the next character, and the text after it.
+abbrev pub Follows : (text : List ℕ) (after : Kind) (rest : List ℕ) → Type 0
+Follows text after rest =
+    ((d : ℕ) × (text ≡ d ∷ rest) × (after ≡ kind d)) ⊎ ((text ≡ []) × (after ≡ Kind.Separator))
+
+sigma_is_upper : kind 0x3A3 ≡ Kind.Upper
+unfolding alphanumeric_ranges lowercase_ranges uppercase_ranges
+sigma_is_upper = refl
+
+at_sigma : (last after : Kind) (text rest : List ℕ) → Follows text after rest →
+    ends_after_upper after rest ≡ ends (last_cased last (kind 0x3A3)) text
+at_sigma last after text rest (inl (d, is_text, is_after)) =
+    (λ i. ends_after_upper (is_after i) rest)
+    ∙ sym ((λ i. ends (last_cased last (sigma_is_upper i)) (is_text i)))
+at_sigma last after text rest (inr (is_text, is_after)) =
+    (λ i. ends_after_upper (is_after i) rest) ∙ sym (ap (ends (last_cased last (kind 0x3A3))) is_text)
+
+-- Only for a sigma does it matter.
+pub one_same : (upper : Bool) (c : ℕ) (last after : Kind) (text rest : List ℕ) → Follows text after rest →
+    one upper (ends_after_upper after rest) c ≡ one upper (ends (last_cased last (kind c)) text) c
+one_same true _ _ _ _ _ _ = refl
+one_same false c last after text rest follows = go (eqb c 0x3A3) refl
+  where
+    go : (b : Bool) → eqb c 0x3A3 ≡ b →
+        one false (ends_after_upper after rest) c ≡ one false (ends (last_cased last (kind c)) text) c
+    go true is =
+        let same : c ≡ 0x3A3 = grind_qf only is in
+          ap (λ b. one false b c)
+            (at_sigma last after text rest follows
+              ∙ sym (ap (λ c. ends (last_cased last (kind c)) text) same))
+    go false is = grind_qf only is
+
+starts_same : (last after : Kind) (c : ℕ) (text rest : List ℕ) → Follows text after rest →
+    starts_by last (kind c) after ≡ starts_by last (kind c) (kind_of_first text)
+starts_same last after c text rest (inl (d, is_text, is_after)) =
+    ap (starts_by last (kind c)) (is_after ∙ sym (ap kind_of_first is_text))
+starts_same last after c text rest (inr (is_text, is_after)) =
+    ap (starts_by last (kind c)) (is_after ∙ sym (ap kind_of_first is_text))
+
+-- ---- The step
+
+-- At a separator, nothing is written.
+pub skips : (style : Style) (started in_word : Bool) (last : Kind) (c : ℕ) (text : List ℕ) →
+    is_separator (kind c) ≡ true →
+    writes style started in_word last (c ∷ text) ≡ writes style started false Kind.Uncased text
+skips style started in_word last c text is = simp is refl
+
+abbrev pub opening : Style → (started : Bool) → List ℕ
+opening style started = cond started (between style.separator) []
+
+abbrev pub opening_upper : Style → (started : Bool) → Bool
+opening_upper style started = cond started style.words_upper style.starts_upper
+
+-- The first character of a word.
+pub opens : (style : Style) (started in_word : Bool) (last after : Kind) (c : ℕ) (text rest : List ℕ) →
+    is_separator (kind c) ≡ false → Follows text after rest →
+    (in_word ≡ false) ⊎ (starts_by last (kind c) after ≡ true) →
+    writes style started in_word last (c ∷ text)
+      ≡ opening style started ++ one (opening_upper style started) (ends_after_upper after rest) c
+        ++ writes style true true (last_cased last (kind c)) text
+opens style started in_word last after c text rest is follows starts =
+    let now = last_cased last (kind c) in
+    let here : (not in_word || starts_by last (kind c) (kind_of_first text)) ≡ true =
+      elim starts [
+        | inl outside ↦ ap (λ b. not b || starts_by last (kind c) (kind_of_first text)) outside
+        | inr inside ↦ either (not in_word) (sym (starts_same last after c text rest follows) ∙ inside)
+      ] in
+    let first =
+      opening style started ++ one (opening_upper style started) (ends now text) c ++ writes style true true now text in
+    let later = one style.rest_upper (ends now text) c ++ writes style started true now text in
+      ap
+        (λ b.
+          cond b (writes style started false Kind.Uncased text)
+            (cond (not in_word || starts_by last (kind c) (kind_of_first text)) first later))
+        is
+      ∙ ap (λ b. cond b first later) here
+      ∙ ap (λ it. opening style started ++ it ++ writes style true true now text)
+          (sym (one_same (opening_upper style started) c last after text rest follows))
+  where
+    either : (a : Bool) {b : Bool} → b ≡ true → (a || b) ≡ true
+    either true _ = refl
+    either false is = is
+
+-- Any other character of a word.
+pub goes_on : (style : Style) (started in_word : Bool) (last after : Kind) (c : ℕ) (text rest : List ℕ) →
+    is_separator (kind c) ≡ false → Follows text after rest →
+    in_word ≡ true → starts_by last (kind c) after ≡ false →
+    writes style started in_word last (c ∷ text)
+      ≡ one style.rest_upper (ends_after_upper after rest) c
+        ++ writes style started in_word (last_cased last (kind c)) text
+goes_on style started in_word last after c text rest is follows inside none =
+    let now = last_cased last (kind c) in
+    let here : (not in_word || starts_by last (kind c) (kind_of_first text)) ≡ false =
+      ap (λ b. not b || starts_by last (kind c) (kind_of_first text)) inside
+      ∙ sym (starts_same last after c text rest follows) ∙ none in
+    let first =
+      opening style started ++ one (opening_upper style started) (ends now text) c ++ writes style true true now text in
+    let later = one style.rest_upper (ends now text) c ++ writes style started true now text in
+      ap
+        (λ b.
+          cond b (writes style started false Kind.Uncased text)
+            (cond (not in_word || starts_by last (kind c) (kind_of_first text)) first later))
+        is
+      ∙ ap (λ b. cond b first later) here
+      ∙ sym
+        (λ i. one_same style.rest_upper c last after text rest follows i ++ writes style started (inside i) now text)
+
+-- What is written is at the end of what was there.
+pub added : (out new more : List ℕ) (part later all : List ℕ) → new ≡ out ++ encode_all part → more ≡ part ++ later →
+    out ++ encode_all more ≡ all → new ++ encode_all later ≡ all
+added out new more part later all is_new is_more is_all =
+    ap (λ it. it ++ encode_all later) is_new
+    ∙ append_assoc out (encode_all part) (encode_all later)
+    ∙ ap (λ it. out ++ it) (sym (encode_both part later) ∙ sym (ap encode_all is_more))
+    ∙ is_all

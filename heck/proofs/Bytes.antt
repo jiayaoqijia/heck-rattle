@@ -1,0 +1,111 @@
+-- Copyright 2026 The unicode-ident-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- A list of bytes as one number, with the lowest first, and its bits.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌
+from native.Bits use
+    test_bit, test_bit-mul-two-pow-add_of_le, test_bit-mul-two-pow-add_of_lt, two-pow-pos, zero-test_bit
+from native.Bool use ltb
+from native.List use
+    drop, drop-drop, get_or, get_or-drop, get_or-take, length, length-drop, length-take_of_le, take
+from std.Bool use Bool, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+abbrev pub number : List ℕ → ℕ
+number [] = 0
+number (byte ∷ rest) = number rest * 2 ^ 8 + byte
+
+abbrev pub all_bytes : List ℕ → Bool
+all_bytes [] = true
+all_bytes (byte ∷ rest) = ltb byte 256 && all_bytes rest
+
+pub number_bit : (l : List ℕ) (i k : ℕ) → all_bytes l ≡ true → k < 8 →
+    test_bit (number l) (8 * i + k) ≡ test_bit (get_or l i 0) k
+number_bit [] i k _ _ = zero-test_bit (8 * i + k) ∙ sym (zero-test_bit k)
+number_bit (byte ∷ rest) zero k _ below =
+    ap (test_bit (number rest * 2 ^ 8 + byte)) omega
+    ∙ test_bit-mul-two-pow-add_of_lt 8 (number rest) byte k below
+number_bit (byte ∷ rest) (suc i) k fine below =
+    let small : byte < 2 ^ 8 = grind_qf only fine in
+      test_bit-mul-two-pow-add_of_le 8 (number rest) byte (8 * suc i + k) small omega
+      ∙ ap (test_bit (number rest)) omega ∙ number_bit rest i k (grind_qf only fine) below
+
+pub number_small : (l : List ℕ) (n : ℕ) → all_bytes l ≡ true → length l ≡ n → number l < 2 ^ (8 * n)
+number_small [] n _ size = two-pow-pos (8 * n)
+number_small (byte ∷ rest) zero _ size = absurd omega
+number_small (byte ∷ rest) (suc n) fine size =
+    let small : byte < 256 = grind_qf only fine in
+    let later : number rest < 2 ^ (8 * n) = number_small rest n (grind_qf only fine) omega in
+    let power : 2 ^ (8 * suc n) ≡ 2 ^ (8 * n) * 256 = grind in
+      rw power (omega only (small, later))
+
+pub bytes-take : (n : ℕ) (l : List ℕ) → all_bytes l ≡ true → all_bytes (take n l) ≡ true
+bytes-take zero _ _ = refl
+bytes-take (suc n) [] _ = refl
+bytes-take (suc n) (byte ∷ rest) fine =
+    let later : all_bytes (take n rest) ≡ true = bytes-take n rest (grind_qf only fine) in
+      grind_qf only (fine, later)
+
+pub bytes-drop : (n : ℕ) (l : List ℕ) → all_bytes l ≡ true → all_bytes (drop n l) ≡ true
+bytes-drop zero _ fine = fine
+bytes-drop (suc n) [] _ = refl
+bytes-drop (suc n) (byte ∷ rest) fine = bytes-drop n rest (grind_qf only fine)
+
+-- Each 32 bytes as a number.
+abbrev pub halves : (count : ℕ) → List ℕ → List ℕ
+halves zero _ = []
+halves (suc count) l = number (take 32 l) ∷ halves count (drop 32 l)
+
+pub half_is : (count : ℕ) (l : List ℕ) (j : ℕ) → j < count →
+    get_or (halves count l) j 0 ≡ number (take 32 (drop (32 * j) l))
+half_is zero _ _ below = absurd omega
+half_is (suc count) l zero _ = refl
+half_is (suc count) l (suc j) below =
+    half_is count (drop 32 l) j omega
+    ∙ ap (λ m. number (take 32 m)) (drop-drop (32 * j) 32 l ∙ ap (λ n. drop n l) omega)
+
+-- A chunk of 64 bytes starts at any half.
+abbrev pub chunk : List ℕ → ℕ → ℕ
+chunk hs j = get_or hs (suc j) 0 * 2 ^ 256 + get_or hs j 0
+
+half_bit : (count : ℕ) (l : List ℕ) (j i : ℕ) → all_bytes l ≡ true → j < count → i < 256 →
+    test_bit (get_or (halves count l) j 0) i ≡ test_bit (get_or l (32 * j + i / 8) 0) (i % 8)
+half_bit count l j i fine below inside =
+    let split : i ≡ 8 * (i / 8) + i % 8 = omega in
+    let own : List ℕ = drop (32 * j) l in
+      ap (λ n. test_bit n i) (half_is count l j below) ∙ ap (test_bit (number (take 32 own))) split
+      ∙ number_bit (take 32 own) (i / 8) (i % 8) (bytes-take 32 own (bytes-drop (32 * j) l fine)) omega
+      ∙ ap (λ b. test_bit b (i % 8))
+          (get_or-take 32 own (i / 8) 0 omega ∙ get_or-drop (32 * j) l (i / 8) 0)
+
+pub chunk_bit : (count : ℕ) (l : List ℕ) (j i : ℕ) → all_bytes l ≡ true → length l ≡ 32 * count →
+    suc j < count → i < 512 →
+    test_bit (chunk (halves count l) j) i ≡ test_bit (get_or l (32 * j + i / 8) 0) (i % 8)
+chunk_bit count l j i fine size below inside =
+    let low : ℕ = get_or (halves count l) j 0 in
+    let high : ℕ = get_or (halves count l) (suc j) 0 in
+    let own : List ℕ = drop (32 * j) l in
+    let long : length (take 32 own) ≡ 32 =
+      length-take_of_le 32 own (omega only (length-drop (32 * j) l, size, below)) in
+    let small : low < 2 ^ 256 =
+      rw (half_is count l j (omega only below))
+        (number_small (take 32 own) 32 (bytes-take 32 own (bytes-drop (32 * j) l fine)) long) in
+    let cases : (i < 256) ⊎ (256 ≤ i) = omega in
+      elim cases [
+        | inl first ↦
+          test_bit-mul-two-pow-add_of_lt 256 high low i first
+          ∙ half_bit count l j i fine (omega only below) first
+        | inr second ↦
+          let place : 32 * suc j + (i - 256) / 8 ≡ 32 * j + i / 8 = omega in
+          let bit : (i - 256) % 8 ≡ i % 8 = omega in
+            test_bit-mul-two-pow-add_of_le 256 high low i small second
+            ∙ half_bit count l (suc j) (i - 256) fine below omega
+            ∙ λ k. test_bit (get_or l (place k) 0) (bit k)
+      ]
+
+pub length-halves : (count : ℕ) (l : List ℕ) → length (halves count l) ≡ count
+length-halves zero _ = refl
+length-halves (suc count) l = ap suc (length-halves count (drop 32 l))

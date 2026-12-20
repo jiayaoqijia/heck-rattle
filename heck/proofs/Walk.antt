@@ -1,0 +1,64 @@
+-- Copyright 2026 The unicode-ident-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- A walk along a trie and a list of ranges at once, 512 code points at a time. If it succeeds, they say the same.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.heck.crate.proofs.Bytes use chunk
+from Rattle.heck.crate.proofs.Windows use
+    from_base, from_base-apart, from_base_is, window, window_is
+from Rattle.heck.specs.Unicode use is_in
+from Rattle.heck.specs.Lemmas.Ranges use apart
+from native.Bits use test_bit
+from native.Bool use eqb, ltb
+from native.List use get_elem?, length
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Option use some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+abbrev is_empty : List (ℕ × ℕ) → Bool
+is_empty [] = true
+is_empty (_ ∷ _) = false
+
+abbrev pub agree : (hs : List ℕ) (from : ℕ) (trie : List ℕ) (base : ℕ) → List (ℕ × ℕ) → Bool
+agree _ _ [] base ranges = is_empty (from_base base ranges)
+agree hs from (t ∷ trie) base ranges =
+    let left : List (ℕ × ℕ) = from_base base ranges in
+      ltb (suc (from + t)) (length hs) && eqb (chunk hs (from + t)) (window base 512 left)
+        && agree hs from trie (base + 512) left
+
+pub agree_at : (hs : List ℕ) (from : ℕ) (trie : List ℕ) (base : ℕ) (ranges : List (ℕ × ℕ)) (k t i : ℕ) →
+    agree hs from trie base ranges ≡ true → apart 0 ranges ≡ true → get_elem? trie k ≡ some t → i < 512 →
+    (suc (from + t) < length hs)
+      × (test_bit (chunk hs (from + t)) i ≡ is_in ranges (base + 512 * k + i))
+agree_at _ _ [] _ _ _ _ _ _ _ is _ = absurd (cc only is)
+agree_at hs from (u ∷ trie) base ranges zero t i fine sorted is inside =
+    let left : List (ℕ × ℕ) = from_base base ranges in
+    let same : u ≡ t = cc only is in
+    let room : suc (from + u) < length hs = grind_qf only fine in
+    let equal : chunk hs (from + u) ≡ window base 512 left = grind_qf only fine in
+      (rw (sym same) room,
+      ap (λ n. test_bit (chunk hs (from + n)) i) (sym same) ∙ ap (λ n. test_bit n i) equal
+      ∙ window_is base 512 i 0 left (from_base-apart base ranges sorted) inside
+      ∙ from_base_is base (base + i) ranges omega ∙ ap (is_in ranges) omega)
+agree_at hs from (u ∷ trie) base ranges (suc k) t i fine sorted is inside =
+    let left : List (ℕ × ℕ) = from_base base ranges in
+    let later : (suc (from + t) < length hs)
+        × (test_bit (chunk hs (from + t)) i ≡ is_in left (base + 512 + 512 * k + i)) =
+      agree_at hs from trie (base + 512) left k t i (grind_qf only fine) (from_base-apart base ranges sorted) is
+        inside in
+      (later.0,
+      later.1 ∙ from_base_is base (base + 512 + 512 * k + i) ranges omega ∙ ap (is_in ranges) omega)
+
+pub none_after : (hs : List ℕ) (from : ℕ) (trie : List ℕ) (base : ℕ) (ranges : List (ℕ × ℕ)) (c : ℕ) →
+    agree hs from trie base ranges ≡ true → base + 512 * length trie ≤ c → is_in ranges c ≡ false
+none_after hs from [] base ranges c fine past =
+    sym (from_base_is base c ranges (omega only past)) ∙ go (from_base base ranges) fine
+  where
+    go : (left : List (ℕ × ℕ)) → is_empty left ≡ true → is_in left c ≡ false
+    go [] _ = refl
+    go (_ ∷ _) clash = absurd (cc only clash)
+none_after hs from (u ∷ trie) base ranges c fine past =
+    sym (from_base_is base c ranges (omega only past))
+    ∙ none_after hs from trie (base + 512) (from_base base ranges) c (grind_qf only fine) (omega only past)

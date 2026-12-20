@@ -1,0 +1,659 @@
+-- Copyright 2026 The heck-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The answers to the goals that the default tactic leaves.
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Bytes
+pub mod Windows
+pub mod Walk
+pub mod Lookup
+pub mod Search
+pub mod Pass
+pub mod Tables
+
+from Prim.Native.Nat use bit_and, bit_or, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌
+use Rattle.heck.crate.needs as needs
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.heck.crate.contracts use
+    kebab-STYLE-value, lower_camel-STYLE-value, shouty_kebab-STYLE-value, shouty_snake-STYLE-value, snake-STYLE-value,
+    title-STYLE-value, train-STYLE-value, upper_camel-STYLE-value,
+    tables-ALPHANUMERIC-value, tables-ASCII-value, tables-LEAF-value,
+    tables-LONG_UPPERCASE-value, tables-LONG_UPPERCASE_TARGETS-value, tables-LOWERCASE-value, tables-UPPERCASE-value
+from Rattle.heck.crate.proofs.Lookup use Entry, element, low_bit
+from Rattle.heck.specs.Lemmas.Scalars use gives_scalar
+from Rattle.heck.specs.Lemmas.Stream use all_alike, capitalized_is, first_apart, lowered_is, uppered_is
+use Rattle.heck.crate.proofs.Tables as tables
+from Rattle.std.contracts use string-String-read-Hidden
+from Rattle.std.specs.Lemmas.Fmt use writes_some
+from Rattle.heck.specs use
+    capitalized, kebab_case, lower_camel_case, lowered, shouty_kebab_case, shouty_snake_case, snake_case, title_case,
+    train_case, upper_camel_case, uppered
+from Rattle.core.specs.Text.Char use to_ascii_lowercase, to_ascii_uppercase
+from Rattle.core.specs.Text.Utf8 use IsFirst, IsScalar, Takes, encode, encode_all
+from Rattle.core.specs.Text.Characters use characters_of
+from Rattle.heck.specs.Steps use between, converted, ends_after_upper, one, starts_by, writes
+from Rattle.heck.specs.Words use last_cased
+from Rattle.heck.crate.proofs.Pass use
+    Follows, added, encode_both, first_of, goes_on, opening, opening_upper, opens, skips
+from Rattle.heck.crate.proofs.Search use
+    Between, at_place, halved, is_there, not_in, not_yet, trimmed_three
+from Rattle.heck.specs.Packed use Fine, trimmed, unpacked
+from Rattle.heck.specs.Unicode use in_runs, is_separator, kind, to_lowercase, to_uppercase
+from Rattle.heck.specs.Lemmas.Ascii use lowercase_in_ascii, uppercase_in_ascii
+from Rattle.heck.types use unicode-Kind as Kind
+from native.Bits use test_bit
+from native.Bool use eqb, leb
+from native.List use get_elem?, get_elem?-eq-get_or, get_or, length
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use none, some, some_inj
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub ruleset default_tactic = auto
+
+-- ---- Kinds
+
+pub unicode-kind-returns {𝓁} : needs.unicode-kind-returns-goal {𝓁}
+unicode-kind-returns known =
+    let c = known.args.c in
+      elim known.if-is_ascii.branch [
+        | inl way ↦
+          let small : c < 128 = grind_qf only (known.is_ascii.ensures.value, way.if-is_ascii.is) in
+            way.value-is
+            ∙ some_inj.0
+              (sym way.element-value.is ∙ get_elem?-eq-get_or (tables-ASCII-value {𝓁}) Kind.Separator {n = c} small)
+            ∙ tables.ascii_says {𝓁} c small
+        | inr way ↦ way.value-is ∙ way.wide_kind.ensures.value
+      ]
+
+at : {c place : ℕ} → place ≡ c / 512 → c / 8 / 64 ≡ place
+at is = omega
+
+pub unicode-is_alphanumeric-returns {𝓁} : needs.unicode-is_alphanumeric-returns-goal {𝓁}
+unicode-is_alphanumeric-returns known =
+    let c = known.args.c in
+    let t = known.if-place-len.chunk in
+    let entry : Entry (tables-ALPHANUMERIC-value {𝓁}) (c / 8 / 64) t =
+      elim known.if-place-len.branch [
+        | inl way ↦
+          inl
+            (ap (get_elem? (tables-ALPHANUMERIC-value {𝓁})) (at known.place.is) ∙ way.element-value.is
+              ∙ ap some (sym way.chunk-is))
+        | inr way ↦ inr (omega only (way.if-place-len.is, known.len.ensures.value, known.place.is), way.chunk-is)
+      ] in
+    let found = tables.alphanumeric_says {𝓁} c t known.requires entry in
+      low_bit known.element-value.value (c % 8)
+      ∙ ap (λ v. test_bit v (c % 8))
+          (sym
+            (element (tables-LEAF-value {𝓁}) known.offset.result (32 * (0 + t) + c / 8 % 64) known.element-value.value
+              (omega only (known.offset.is, found.0)) (omega only known.offset.is) known.element-value.is))
+      ∙ found.1
+
+pub unicode-is_lowercase-returns {𝓁} : needs.unicode-is_lowercase-returns-goal {𝓁}
+unicode-is_lowercase-returns known =
+    let c = known.args.c in
+    let t = known.if-place-len.chunk in
+    let entry : Entry (tables-LOWERCASE-value {𝓁}) (c / 8 / 64) t =
+      elim known.if-place-len.branch [
+        | inl way ↦
+          inl
+            (ap (get_elem? (tables-LOWERCASE-value {𝓁})) (at known.place.is) ∙ way.element-value.is
+              ∙ ap some (sym way.chunk-is))
+        | inr way ↦ inr (omega only (way.if-place-len.is, known.len.ensures.value, known.place.is), way.chunk-is)
+      ] in
+    let found = tables.lowercase_says {𝓁} c t known.requires entry in
+      low_bit known.element-value.value (c % 8)
+      ∙ ap (λ v. test_bit v (c % 8))
+          (sym
+            (element (tables-LEAF-value {𝓁}) known.offset.result (32 * (166 + t) + c / 8 % 64) known.element-value.value
+              (omega only (known.offset.is, found.0)) (omega only known.offset.is) known.element-value.is))
+      ∙ found.1
+
+pub unicode-is_uppercase-returns {𝓁} : needs.unicode-is_uppercase-returns-goal {𝓁}
+unicode-is_uppercase-returns known =
+    let c = known.args.c in
+    let t = known.if-place-len.chunk in
+    let entry : Entry (tables-UPPERCASE-value {𝓁}) (c / 8 / 64) t =
+      elim known.if-place-len.branch [
+        | inl way ↦
+          inl
+            (ap (get_elem? (tables-UPPERCASE-value {𝓁})) (at known.place.is) ∙ way.element-value.is
+              ∙ ap some (sym way.chunk-is))
+        | inr way ↦ inr (omega only (way.if-place-len.is, known.len.ensures.value, known.place.is), way.chunk-is)
+      ] in
+    let found = tables.uppercase_says {𝓁} c t known.requires entry in
+      low_bit known.element-value.value (c % 8)
+      ∙ ap (λ v. test_bit v (c % 8))
+          (sym
+            (element (tables-LEAF-value {𝓁}) known.offset.result (32 * (214 + t) + c / 8 % 64) known.element-value.value
+              (omega only (known.offset.is, found.0)) (omega only known.offset.is) known.element-value.is))
+      ∙ found.1
+
+-- ---- The other case
+
+-- A character that becomes one other.
+encode_one : (c : ℕ) → encode_all [ c ] ≡ encode c
+encode_one c = append-nil (encode c)
+
+pub unicode-push_lowercase-returns {𝓁} : needs.unicode-push_lowercase-returns-goal {𝓁}
+unicode-push_lowercase-returns known =
+    let c = known.args.c in
+    let out = known.args.out.old in
+      elim known.if-is_ascii.branch [
+        | inl way ↦
+          let small : c < 128 = grind_qf only (known.is_ascii.ensures.value, way.if-is_ascii.is) in
+            way.push.ensures.value
+            ∙ ap (λ d. out ++ encode d) way.to_ascii_lowercase.ensures.value
+            ∙ ap (λ it. out ++ it)
+                (sym (encode_one (to_ascii_lowercase c)) ∙ sym (ap encode_all (lowercase_in_ascii c small)))
+        | inr way ↦ way.push_wide_lowercase.ensures.value
+      ]
+
+pub unicode-push_uppercase-returns {𝓁} : needs.unicode-push_uppercase-returns-goal {𝓁}
+unicode-push_uppercase-returns known =
+    let c = known.args.c in
+    let out = known.args.out.old in
+      elim known.if-is_ascii.branch [
+        | inl way ↦
+          let small : c < 128 = grind_qf only (known.is_ascii.ensures.value, way.if-is_ascii.is) in
+            way.push.ensures.value
+            ∙ ap (λ d. out ++ encode d) way.to_ascii_uppercase.ensures.value
+            ∙ ap (λ it. out ++ it)
+                (sym (encode_one (to_ascii_uppercase c)) ∙ sym (ap encode_all (uppercase_in_ascii c small)))
+        | inr way ↦ way.push_wide_uppercase.ensures.value
+      ]
+
+pub unicode-push_wide_lowercase-returns-then-c-eq304 {𝓁} :
+    needs.unicode-push_wide_lowercase-returns-then-c-eq304-goal {𝓁}
+unicode-push_wide_lowercase-returns-then-c-eq304 known =
+    let out = known.args.out.old in
+      known.push-then-c-eq304.ensures.value
+      ∙ ap (λ it. it ++ encode 0x307) known.push.ensures.value
+      ∙ append_assoc out (encode 0x69) (encode 0x307)
+      ∙ ap (λ it. out ++ encode_all it) (sym (ap to_lowercase known.if-c-eq304.is ∙ tables.dotted {𝓁}))
+
+pub unicode-push_wide_lowercase-returns {𝓁} : needs.unicode-push_wide_lowercase-returns-goal {𝓁}
+unicode-push_wide_lowercase-returns known =
+    let one = known.unwrap_or.result in
+    let is : to_lowercase known.args.c ≡ [ one ] =
+      tables.lowercase_found {𝓁} known.args.c one known.in_runs-found.result known.if-c-eq304.is
+        known.in_runs-found.ensures.value known.unwrap_or.ensures.chooses in
+      known.push-2.ensures.value
+      ∙ ap (λ it. known.args.out.old ++ it) (sym (encode_one one) ∙ ap encode_all (sym is))
+
+pub unicode-push_wide_uppercase-returns-in-Some {𝓁} : needs.unicode-push_wide_uppercase-returns-in-Some-goal {𝓁}
+unicode-push_wide_uppercase-returns-in-Some known =
+    let one = known.in-Some.field-0 in
+    let is : to_uppercase known.args.c ≡ [ one ] =
+      tables.uppercase_found {𝓁} known.args.c one (sym known.in_runs.ensures.value ∙ known.in-Some.is) in
+      known.push.ensures.value
+      ∙ ap (λ it. known.args.out.old ++ it) (sym (encode_one one) ∙ ap encode_all (sym is))
+
+pub unicode-push_wide_uppercase-returns-then-LONG_UPPERCASE-c {𝓁} :
+    needs.unicode-push_wide_uppercase-returns-then-LONG_UPPERCASE-c-goal {𝓁}
+unicode-push_wide_uppercase-returns-then-LONG_UPPERCASE-c known =
+    let c = known.args.c in
+    let place = known.last_up_to-place in
+    let key : get_or (tables-LONG_UPPERCASE-value {𝓁}) place.result 0 ≡ known.element-value.value =
+      some_inj.0
+        (sym (get_elem?-eq-get_or (tables-LONG_UPPERCASE-value {𝓁}) 0 {n = place.result} place.ensures.inside)
+          ∙ known.element-value.is) in
+    let other : eqb c (get_or (tables-LONG_UPPERCASE-value {𝓁}) place.result 0) ≡ false =
+      grind_qf only (key, known.if-LONG_UPPERCASE-c.is) in
+    let is : to_uppercase c ≡ [ c ] =
+      tables.uppercase_long {𝓁} c place.result (sym known.in_runs.ensures.value ∙ known.in-None.is) place.ensures.inside
+        place.ensures.from place.ensures.to
+      ∙ ap (λ it. cond it (trimmed (get_or (tables-LONG_UPPERCASE_TARGETS-value {𝓁}) place.result [])) [ c ]) other in
+      known.push-then-LONG_UPPERCASE-c.ensures.value
+      ∙ ap (λ it. known.args.out.old ++ it) (sym (encode_one c) ∙ ap encode_all (sym is))
+
+pub unicode-push_wide_uppercase-returns {𝓁} : needs.unicode-push_wide_uppercase-returns-goal {𝓁}
+unicode-push_wide_uppercase-returns known =
+    let c = known.args.c in
+    let out = known.args.out.old in
+    let place = known.last_up_to-place in
+    let own = known.element-value-2.value in
+    let a = known.element-targets.value in
+    let b = known.element-targets-2.value in
+    let d = known.element-targets-3.value in
+    let key : get_or (tables-LONG_UPPERCASE-value {𝓁}) place.result 0 ≡ c =
+      some_inj.0
+        (sym (get_elem?-eq-get_or (tables-LONG_UPPERCASE-value {𝓁}) 0 {n = place.result} place.ensures.inside)
+          ∙ known.element-value.is)
+      ∙ known.if-LONG_UPPERCASE-c.is in
+    let targets : get_or (tables-LONG_UPPERCASE_TARGETS-value {𝓁}) place.result [] ≡ own =
+      some_inj.0
+        (sym
+            (get_elem?-eq-get_or (tables-LONG_UPPERCASE_TARGETS-value {𝓁}) [] {n = place.result} place.ensures.inside)
+          ∙ known.element-value-2.is) in
+    let same : eqb c (get_or (tables-LONG_UPPERCASE-value {𝓁}) place.result 0) ≡ true = grind_qf only key in
+    let is : to_uppercase c ≡ cond (eqb d 0) [ a, b ] [ a, b, d ] =
+      tables.uppercase_long {𝓁} c place.result (sym known.in_runs.ensures.value ∙ known.in-None.is) place.ensures.inside
+        place.ensures.from place.ensures.to
+      ∙ ap (λ it. cond it (trimmed (get_or (tables-LONG_UPPERCASE_TARGETS-value {𝓁}) place.result [])) [ c ]) same
+      ∙ ap trimmed targets
+      ∙ trimmed_three own a b d known.ranges-value-2.targets-length known.element-targets.is known.element-targets-2.is
+          known.element-targets-3.is in
+    let two : known.borrow-push-3.new ≡ out ++ encode a ++ encode b =
+      known.push-3.ensures.value ∙ ap (λ it. it ++ encode b) known.push-2.ensures.value in
+      elim known.if-targets-ne0.branch [
+        | inl way ↦
+          let some_last : eqb d 0 ≡ false = grind_qf only way.if-targets-ne0.is in
+            way.push-then-targets-ne0.ensures.value
+            ∙ ap (λ it. it ++ encode d) two
+            ∙ append_assoc (out ++ encode a) (encode b) (encode d)
+            ∙ append_assoc out (encode a) (encode b ++ encode d)
+            ∙ ap (λ it. out ++ (encode a ++ (encode b ++ it))) (sym (encode_one d))
+            ∙ ap (λ it. out ++ encode_all it) (sym (is ∙ ap (λ it. cond it [ a, b ] [ a, b, d ]) some_last))
+        | inr way ↦
+          let no_last : eqb d 0 ≡ true = grind_qf only way.if-targets-ne0.is in
+            way.end-out
+            ∙ two
+            ∙ append_assoc out (encode a) (encode b)
+            ∙ ap (λ it. out ++ (encode a ++ it)) (sym (encode_one b))
+            ∙ ap (λ it. out ++ encode_all it) (sym (is ∙ ap (λ it. cond it [ a, b ] [ a, b, d ]) no_last))
+      ]
+
+-- ---- Runs of characters
+
+pub unicode-in_runs-returns-then-c-first {𝓁} : needs.unicode-in_runs-returns-then-c-first-goal {𝓁}
+unicode-in_runs-returns-then-c-first known =
+    let place = known.last_up_to-place in
+    let targets = known.args.targets.now in
+      sym
+        (at_place place.result known.args.c known.element-runs.value known.args.runs.now targets known.requires
+            known.ranges.c-is_char.0 place.ensures.inside place.ensures.from place.ensures.to known.element-runs.is
+          ∙ not_yet known.element-runs.value (get_or targets place.result 0) known.args.c
+              (omega only (known.if-c-first.is, known.first.is)))
+
+pub unicode-in_runs-returns-then-offset-ne0 {𝓁} : needs.unicode-in_runs-returns-then-offset-ne0-goal {𝓁}
+unicode-in_runs-returns-then-offset-ne0 known =
+    let place = known.last_up_to-place in
+    let targets = known.args.targets.now in
+    let run = known.element-runs.value in
+    let offset : known.offset.result ≡ known.args.c - run / 2 ^ 9 = omega only (known.offset.is, known.first.is) in
+      sym
+        (at_place place.result known.args.c run known.args.runs.now targets known.requires known.ranges.c-is_char.0
+            place.ensures.inside place.ensures.from place.ensures.to known.element-runs.is
+          ∙ not_in run (get_or targets place.result 0) known.args.c
+              (elim known.after-if-offset-run-2.branch [
+                | inl way ↦ inl (omega only (way.if-offset-run.is, offset))
+                | inr way ↦
+                  inr
+                    (way.if-run-ne0.is,
+                    subst (λ n. ¬ (n % 2 ≡ 0)) offset way.if-offset-ne0.is)
+              ]))
+
+-- What the run gives, once the character is known to be in it.
+found_in_run : (place c run target offset : ℕ) (runs targets : List ℕ) → Fine runs targets → c < 0x11_0000 →
+    place < length runs → (place ≡ 0) ⊎ (get_or runs place 0 ≤ bit_or (c * 2 ^ 9 % 2 ^ 32) 511) →
+    (place + 1 ≡ length runs) ⊎ (bit_or (c * 2 ^ 9 % 2 ^ 32) 511 < get_or runs (place + 1) 0) →
+    get_elem? runs place ≡ some run → get_elem? targets place ≡ some target → run / 2 ^ 9 ≤ c →
+    offset ≡ c - run / 2 ^ 9 → offset ≤ run % 256 → (bit_and (run / 2 ^ 8) 1 ≡ 0) ⊎ (offset % 2 ≡ 0) →
+    in_runs (unpacked runs targets) c ≡ some (target + offset)
+found_in_run place c run target offset runs targets fine small inside from to is_run is_target after is_offset within
+    which =
+    let own : get_or targets place 0 ≡ target =
+      element targets place place target (omega only (fine.0, inside)) refl is_target in
+      at_place place c run runs targets fine small inside from to is_run
+      ∙ is_there run (get_or targets place 0) c after (omega only (is_offset, within))
+          (elim which [ inl all ↦ inl all | inr even ↦ inr (subst (λ n. n % 2 ≡ 0) is_offset even) ])
+      ∙ (λ i. some (own i + sym is_offset i))
+
+pub unicode-in_runs-overflow_add-result {𝓁} : needs.unicode-in_runs-overflow_add-result-goal {𝓁}
+unicode-in_runs-overflow_add-result known =
+    let place = known.last_up_to-place in
+    let code = known.element-targets.value + known.offset.result in
+    let found =
+      found_in_run place.result known.args.c known.element-runs.value known.element-targets.value known.offset.result
+        known.args.runs.now known.args.targets.now known.requires known.ranges.c-is_char.0 place.ensures.inside
+        place.ensures.from place.ensures.to known.element-runs.is known.element-targets.is
+        (omega only (known.if-c-first.is, known.first.is)) (omega only (known.offset.is, known.first.is))
+        known.if-offset-run.is
+        (elim known.not-then-run-ne0.branch [ inl way ↦ inl way.if-run-ne0.is | inr way ↦ inr way.if-offset-ne0.is ]) in
+    let scalar : IsScalar code =
+      gives_scalar 0 known.args.c code (unpacked known.args.runs.now known.args.targets.now) known.requires.3 found in
+      omega only scalar
+
+pub unicode-in_runs-returns {𝓁} : needs.unicode-in_runs-returns-goal {𝓁}
+unicode-in_runs-returns known =
+    let place = known.last_up_to-place in
+    let code = known.element-targets.value + known.offset.result in
+    let found =
+      found_in_run place.result known.args.c known.element-runs.value known.element-targets.value known.offset.result
+        known.args.runs.now known.args.targets.now known.requires known.ranges.c-is_char.0 place.ensures.inside
+        place.ensures.from place.ensures.to known.element-runs.is known.element-targets.is
+        (omega only (known.if-c-first.is, known.first.is)) (omega only (known.offset.is, known.first.is))
+        known.if-offset-run.is
+        (elim known.not-then-run-ne0.branch [ inl way ↦ inl way.if-run-ne0.is | inr way ↦ inr way.if-offset-ne0.is ]) in
+    let scalar : IsScalar code =
+      gives_scalar 0 known.args.c code (unpacked known.args.runs.now known.args.targets.now) known.requires.3 found in
+      (known.from_u32.ensures.value code).1 (refl, scalar) ∙ sym found
+
+pub unicode-last_up_to-loop-count-preserved {𝓁} : needs.unicode-last_up_to-loop-count-preserved-goal {𝓁}
+unicode-last_up_to-loop-count-preserved known =
+    let keys = known.args.keys.now in
+    let key = known.args.key in
+    let count = known.loop-count.count in
+    let own = known.element-keys.value in
+    let which : ((leb own key ≡ true) × (known.first.result ≡ known.loop-count.first + count / 2))
+        ⊎ ((leb own key ≡ false) × (known.first.result ≡ known.loop-count.first)) = go (leb own key) refl in
+      subst (λ n. Between keys key known.first.result n) (omega only (known.count.is, known.half.is))
+        (halved keys key known.loop-count.first count own known.first.result known.requires.1 known.loop-count.invariant
+          known.loop-count-test.is
+          (ap (λ n. get_elem? keys (known.loop-count.first + n)) (sym known.half.is) ∙ known.element-keys.is)
+          which)
+  where
+    go : (b : Bool) → leb known.element-keys.value known.args.key ≡ b →
+        ((b ≡ true) × (known.first.result ≡ known.loop-count.first + known.loop-count.count / 2))
+        ⊎ ((b ≡ false) × (known.first.result ≡ known.loop-count.first))
+    go true is = inl (refl, grind_qf only (is, known.first.is, known.half.is))
+    go false is = inr (refl, grind_qf only (is, known.first.is, known.half.is))
+
+-- ---- The pass
+
+pub convert-push_separator-returns {𝓁} : needs.convert-push_separator-returns-goal {𝓁}
+convert-push_separator-returns known =
+    let out = known.args.out.old in
+      elim known.after-match-separator.branch [
+        | inl way ↦
+          way.push.ensures.value ∙ ap (λ it. out ++ it) (sym (encode_one way.in-Some.field-0))
+          ∙ ap (λ it. out ++ encode_all (between it)) (sym way.in-Some.is)
+        | inr way ↦
+          way.end-out ∙ sym (append-nil out) ∙ ap (λ it. out ++ encode_all (between it)) (sym way.in-None.is)
+      ]
+
+pub convert-convert-loop-next-init {𝓁} : needs.convert-convert-loop-next-init-goal {𝓁}
+convert-convert-loop-next-init known =
+    let text = known.args.text.now in
+    let c = known.in-Some.field-0 in
+    let rest = known.borrow-next.new in
+    let took : Takes IsFirst text (some c) rest =
+      subst (λ it. Takes IsFirst it (some c) rest) known.chars-rest.ensures.same
+        (subst (λ it. Takes IsFirst known.chars-rest.result it rest) known.in-Some.is
+          known.next-first.ensures.value.lower) in
+    let found = first_of text c rest known.chars-rest.ensures.is_utf8 took in
+      (known.kind.ensures.value, found.0,
+      ap (λ it. it ++ encode_all (converted known.args.style (c ∷ characters_of rest)))
+        known.with_capacity-out.ensures.value
+      ∙ ap (λ it. encode_all (converted known.args.style it)) (sym found.1))
+
+-- After the step, what is written and what is still to be written make up the result. `text` is what comes after `c`.
+after_step {𝓁} : (known : needs.convert-convert-known-24 {𝓁}) (text : List ℕ) →
+    Follows text known.match-next-2.after (characters_of known.borrow-next-2.new) →
+    known.if-is_separator.out
+        ++ encode_all
+          (writes known.args.style known.if-is_separator.started known.if-is_separator.in_word
+            known.if-is_separator.last text)
+      ≡ known.loop-next.out
+        ++ encode_all
+          (writes known.args.style known.loop-next.started known.loop-next.in_word known.loop-next.last
+            (known.loop-next.c ∷ text))
+after_step known text follows =
+    let style = known.args.style in
+    let out = known.loop-next.out in
+    let started = known.loop-next.started in
+    let in_word = known.loop-next.in_word in
+    let last = known.loop-next.last in
+    let c = known.loop-next.c in
+    let after = known.match-next-2.after in
+    let rest = characters_of known.borrow-next-2.new in
+    let body = known.if-is_separator in
+    let own : known.loop-next.own ≡ kind c = known.loop-next.invariant.0 in
+    let separates : known.is_separator.result ≡ is_separator (kind c) =
+      known.is_separator.ensures.value ∙ ap is_separator own in
+      elim body.branch [
+        | inl way ↦
+          (λ i. way.out-is i ++ encode_all (writes style (way.started-is i) (way.in_word-is i) (way.last-is i) text))
+          ∙ ap (λ it. out ++ encode_all it)
+              (sym (skips style started in_word last c text (sym separates ∙ way.if-is_separator.is)))
+        | inr way ↦
+          let letter : is_separator (kind c) ≡ false = sym separates ∙ way.if-is_separator.is in
+          let now : body.last ≡ last_cased last (kind c) =
+            way.last-is ∙ way.last_cased-last.ensures.value ∙ ap (last_cased last) own in
+          let before = way.after-if-not-in_word in
+            elim before.branch [
+              | inl new ↦
+                let starts : (in_word ≡ false) ⊎ (starts_by last (kind c) after ≡ true) =
+                  elim new.after-if-not-in_word-else-is_separator.branch [
+                    | inl outside ↦ inl outside.if-not-in_word.is
+                    | inr inside ↦
+                      inr
+                        (ap (λ k. starts_by last k after) (sym own) ∙ sym inside.starts_word.ensures.value
+                          ∙ inside.if-starts_word.is)
+                  ] in
+                let opened : (new.if-started.out ≡ out ++ encode_all (opening style started))
+                    × (new.if-started.upper ≡ opening_upper style started) =
+                  elim new.if-started.branch [
+                    | inl later ↦
+                      (later.out-is ∙ later.push_separator.ensures.value
+                        ∙ ap (λ b. out ++ encode_all (opening style b)) (sym later.if-started.is),
+                      later.upper-is ∙ ap (opening_upper style) (sym later.if-started.is))
+                    | inr first ↦
+                      (first.out-is ∙ sym (append-nil out)
+                        ∙ ap (λ b. out ++ encode_all (opening style b)) (sym first.if-started.is),
+                      first.upper-is ∙ ap (opening_upper style) (sym first.if-started.is))
+                  ] in
+                let this = one (opening_upper style started) (ends_after_upper after rest) c in
+                let is_new : way.borrow-push.new ≡ out ++ encode_all (opening style started ++ this) =
+                  way.push.ensures.value
+                  ∙ (λ i.
+                    (new.out-is ∙ opened.0) i
+                    ++ encode_all (one ((new.upper-is ∙ opened.1) i) (ends_after_upper after rest) c))
+                  ∙ append_assoc out (encode_all (opening style started)) (encode_all this)
+                  ∙ ap (λ it. out ++ it) (sym (encode_both (opening style started) this)) in
+                  (λ i.
+                    way.out-is i
+                    ++ encode_all
+                      (writes style ((way.started-is ∙ new.started-is) i) ((way.in_word-is ∙ new.in_word-is) i) (now i)
+                        text))
+                  ∙ added out way.borrow-push.new (writes style started in_word last (c ∷ text))
+                      (opening style started ++ this) (writes style true true (last_cased last (kind c)) text)
+                      (out ++ encode_all (writes style started in_word last (c ∷ text))) is_new
+                      (opens style started in_word last after c text rest letter follows starts) refl
+              | inr on ↦
+                let goes : starts_by last (kind c) after ≡ false =
+                  ap (λ k. starts_by last k after) (sym own) ∙ sym on.starts_word.ensures.value
+                  ∙ on.if-starts_word.is in
+                let this = one style.rest_upper (ends_after_upper after rest) c in
+                let is_new : way.borrow-push.new ≡ out ++ encode_all this =
+                  way.push.ensures.value
+                  ∙ (λ i. on.out-is i ++ encode_all (one (on.upper-is i) (ends_after_upper after rest) c)) in
+                  (λ i.
+                    way.out-is i
+                    ++ encode_all
+                      (writes style ((way.started-is ∙ on.started-is) i) ((way.in_word-is ∙ on.in_word-is) i) (now i)
+                        text))
+                  ∙ added out way.borrow-push.new (writes style started in_word last (c ∷ text)) this
+                      (writes style started in_word (last_cased last (kind c)) text)
+                      (out ++ encode_all (writes style started in_word last (c ∷ text))) is_new
+                      (goes_on style started in_word last after c text rest letter follows on.if-not-in_word.is goes)
+                      refl
+            ]
+      ]
+
+pub convert-convert-returns-else-next-2 {𝓁} : needs.convert-convert-returns-else-next-2-goal {𝓁}
+convert-convert-returns-else-next-2 known =
+    let old = known.loop-next.rest in
+    let rest = known.borrow-next-2.new in
+    let none_left : known.next-next.result ≡ none = known.in-None-next-2.is in
+    let took : Takes IsFirst old none rest =
+      subst (λ it. Takes IsFirst old it rest) none_left known.next-next.ensures.value.lower in
+    let ended : characters_of old ≡ [] = ap characters_of took.2 in
+    let follows : Follows (characters_of old) known.match-next-2.after (characters_of rest) =
+      elim known.match-next-2.branch [
+        | inl way ↦ absurd (cc only (none_left, way.in-Some-next.is))
+        | inr way ↦ inr (ended, way.after-is)
+      ] in
+    let out = known.if-is_separator.out in
+      sym (append-nil out)
+      ∙ ap
+          (λ it.
+            out
+            ++ encode_all
+              (writes known.args.style known.if-is_separator.started known.if-is_separator.in_word
+                known.if-is_separator.last it))
+          (sym ended)
+      ∙ after_step {𝓁} known.before.before (characters_of old) follows ∙ known.loop-next.invariant.2
+
+pub convert-convert-loop-next-preserved {𝓁} : needs.convert-convert-loop-next-preserved-goal {𝓁}
+convert-convert-loop-next-preserved known =
+    let old = known.loop-next.rest in
+    let rest = known.borrow-next-2.new in
+    let d = known.in-Some-next-2.field-0 in
+    let some_left : known.next-next.result ≡ some d = known.in-Some-next-2.is in
+    let took : Takes IsFirst old (some d) rest =
+      subst (λ it. Takes IsFirst old it rest) some_left known.next-next.ensures.value.lower in
+    let found = first_of old d rest known.loop-next.invariant.1 took in
+    let is_kind : known.match-next-2.after ≡ kind d =
+      elim known.match-next-2.branch [
+        | inl way ↦
+          way.after-is ∙ way.kind-after.ensures.value
+          ∙ ap kind (some_inj.0 (sym way.in-Some-next.is ∙ some_left))
+        | inr way ↦ absurd (cc only (some_left, way.in-None-next.is))
+      ] in
+    let out = known.if-is_separator.out in
+      (is_kind, found.0,
+      ap
+          (λ it.
+            out
+            ++ encode_all
+              (writes known.args.style known.if-is_separator.started known.if-is_separator.in_word
+                known.if-is_separator.last it))
+          (sym found.1)
+      ∙ after_step {𝓁} known.before.before (characters_of old) (inl (d, found.1, is_kind))
+      ∙ known.loop-next.invariant.2)
+
+-- ---- The eight conversions
+
+snake_is {𝓁} : (text : List ℕ) → converted (snake-STYLE-value {𝓁}) text ≡ snake_case text
+snake_is text = all_alike (snake-STYLE-value {𝓁}) lowered lowered_is lowered_is text
+
+pub snake-impl-ToSnakeCase-for-str-to_snake_case-returns {𝓁} :
+    needs.snake-impl-ToSnakeCase-for-str-to_snake_case-returns-goal {𝓁}
+snake-impl-ToSnakeCase-for-str-to_snake_case-returns known =
+    known.convert.ensures.value ∙ ap encode_all (snake_is {𝓁} (characters_of known.args.self.now))
+
+kebab_is {𝓁} : (text : List ℕ) → converted (kebab-STYLE-value {𝓁}) text ≡ kebab_case text
+kebab_is text = all_alike (kebab-STYLE-value {𝓁}) lowered lowered_is lowered_is text
+
+pub kebab-impl-ToKebabCase-for-str-to_kebab_case-returns {𝓁} :
+    needs.kebab-impl-ToKebabCase-for-str-to_kebab_case-returns-goal {𝓁}
+kebab-impl-ToKebabCase-for-str-to_kebab_case-returns known =
+    known.convert.ensures.value ∙ ap encode_all (kebab_is {𝓁} (characters_of known.args.self.now))
+
+shouty_snake_is {𝓁} : (text : List ℕ) → converted (shouty_snake-STYLE-value {𝓁}) text ≡ shouty_snake_case text
+shouty_snake_is text = all_alike (shouty_snake-STYLE-value {𝓁}) uppered uppered_is uppered_is text
+
+pub shouty_snake-impl-ToShoutySnakeCase-for-str-to_shouty_snake_case-returns {𝓁} :
+    needs.shouty_snake-impl-ToShoutySnakeCase-for-str-to_shouty_snake_case-returns-goal {𝓁}
+shouty_snake-impl-ToShoutySnakeCase-for-str-to_shouty_snake_case-returns known =
+    known.convert.ensures.value ∙ ap encode_all (shouty_snake_is {𝓁} (characters_of known.args.self.now))
+
+shouty_kebab_is {𝓁} : (text : List ℕ) → converted (shouty_kebab-STYLE-value {𝓁}) text ≡ shouty_kebab_case text
+shouty_kebab_is text = all_alike (shouty_kebab-STYLE-value {𝓁}) uppered uppered_is uppered_is text
+
+pub shouty_kebab-impl-ToShoutyKebabCase-for-str-to_shouty_kebab_case-returns {𝓁} :
+    needs.shouty_kebab-impl-ToShoutyKebabCase-for-str-to_shouty_kebab_case-returns-goal {𝓁}
+shouty_kebab-impl-ToShoutyKebabCase-for-str-to_shouty_kebab_case-returns known =
+    known.convert.ensures.value ∙ ap encode_all (shouty_kebab_is {𝓁} (characters_of known.args.self.now))
+
+title_is {𝓁} : (text : List ℕ) → converted (title-STYLE-value {𝓁}) text ≡ title_case text
+title_is text = all_alike (title-STYLE-value {𝓁}) capitalized capitalized_is capitalized_is text
+
+pub title-impl-ToTitleCase-for-str-to_title_case-returns {𝓁} :
+    needs.title-impl-ToTitleCase-for-str-to_title_case-returns-goal {𝓁}
+title-impl-ToTitleCase-for-str-to_title_case-returns known =
+    known.convert.ensures.value ∙ ap encode_all (title_is {𝓁} (characters_of known.args.self.now))
+
+train_is {𝓁} : (text : List ℕ) → converted (train-STYLE-value {𝓁}) text ≡ train_case text
+train_is text = all_alike (train-STYLE-value {𝓁}) capitalized capitalized_is capitalized_is text
+
+pub train-impl-ToTrainCase-for-str-to_train_case-returns {𝓁} :
+    needs.train-impl-ToTrainCase-for-str-to_train_case-returns-goal {𝓁}
+train-impl-ToTrainCase-for-str-to_train_case-returns known =
+    known.convert.ensures.value ∙ ap encode_all (train_is {𝓁} (characters_of known.args.self.now))
+
+upper_camel_is {𝓁} : (text : List ℕ) → converted (upper_camel-STYLE-value {𝓁}) text ≡ upper_camel_case text
+upper_camel_is text = all_alike (upper_camel-STYLE-value {𝓁}) capitalized capitalized_is capitalized_is text
+
+pub upper_camel-impl-ToUpperCamelCase-for-str-to_upper_camel_case-returns {𝓁} :
+    needs.upper_camel-impl-ToUpperCamelCase-for-str-to_upper_camel_case-returns-goal {𝓁}
+upper_camel-impl-ToUpperCamelCase-for-str-to_upper_camel_case-returns known =
+    known.convert.ensures.value ∙ ap encode_all (upper_camel_is {𝓁} (characters_of known.args.self.now))
+
+lower_camel_is {𝓁} : (text : List ℕ) → converted (lower_camel-STYLE-value {𝓁}) text ≡ lower_camel_case text
+lower_camel_is text = first_apart (lower_camel-STYLE-value {𝓁}) capitalized_is lowered_is text
+
+pub lower_camel-impl-ToLowerCamelCase-for-str-to_lower_camel_case-returns {𝓁} :
+    needs.lower_camel-impl-ToLowerCamelCase-for-str-to_lower_camel_case-returns-goal {𝓁}
+lower_camel-impl-ToLowerCamelCase-for-str-to_lower_camel_case-returns known =
+    known.convert.ensures.value ∙ ap encode_all (lower_camel_is {𝓁} (characters_of known.args.self.now))
+
+-- ---- The wrappers
+
+mod _ {𝓁} ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ where
+
+  pub snake-impl-Display-for-AsSnakeCase-T-fmt-returns : needs.snake-impl-Display-for-AsSnakeCase-T-fmt-returns-goal {𝓁}
+  snake-impl-Display-for-AsSnakeCase-T-fmt-returns generics known =
+      writes_some _ known.write_str.ensures.value
+        (known.as_ref.result.now, known.as_ref.ensures.value,
+        known.as_str.ensures.value ∙ known.convert.ensures.value
+          ∙ ap encode_all (snake_is {𝓁} (characters_of known.as_ref.result.now)))
+
+  pub kebab-impl-Display-for-AsKebabCase-T-fmt-returns : needs.kebab-impl-Display-for-AsKebabCase-T-fmt-returns-goal {𝓁}
+  kebab-impl-Display-for-AsKebabCase-T-fmt-returns generics known =
+      writes_some _ known.write_str.ensures.value
+        (known.as_ref.result.now, known.as_ref.ensures.value,
+        known.as_str.ensures.value ∙ known.convert.ensures.value
+          ∙ ap encode_all (kebab_is {𝓁} (characters_of known.as_ref.result.now)))
+
+  pub shouty_snake-impl-Display-for-AsShoutySnakeCase-T-fmt-returns :
+      needs.shouty_snake-impl-Display-for-AsShoutySnakeCase-T-fmt-returns-goal {𝓁}
+  shouty_snake-impl-Display-for-AsShoutySnakeCase-T-fmt-returns generics known =
+      writes_some _ known.write_str.ensures.value
+        (known.as_ref.result.now, known.as_ref.ensures.value,
+        known.as_str.ensures.value ∙ known.convert.ensures.value
+          ∙ ap encode_all (shouty_snake_is {𝓁} (characters_of known.as_ref.result.now)))
+
+  pub shouty_kebab-impl-Display-for-AsShoutyKebabCase-T-fmt-returns :
+      needs.shouty_kebab-impl-Display-for-AsShoutyKebabCase-T-fmt-returns-goal {𝓁}
+  shouty_kebab-impl-Display-for-AsShoutyKebabCase-T-fmt-returns generics known =
+      writes_some _ known.write_str.ensures.value
+        (known.as_ref.result.now, known.as_ref.ensures.value,
+        known.as_str.ensures.value ∙ known.convert.ensures.value
+          ∙ ap encode_all (shouty_kebab_is {𝓁} (characters_of known.as_ref.result.now)))
+
+  pub title-impl-Display-for-AsTitleCase-T-fmt-returns : needs.title-impl-Display-for-AsTitleCase-T-fmt-returns-goal {𝓁}
+  title-impl-Display-for-AsTitleCase-T-fmt-returns generics known =
+      writes_some _ known.write_str.ensures.value
+        (known.as_ref.result.now, known.as_ref.ensures.value,
+        known.as_str.ensures.value ∙ known.convert.ensures.value
+          ∙ ap encode_all (title_is {𝓁} (characters_of known.as_ref.result.now)))
+
+  pub train-impl-Display-for-AsTrainCase-T-fmt-returns : needs.train-impl-Display-for-AsTrainCase-T-fmt-returns-goal {𝓁}
+  train-impl-Display-for-AsTrainCase-T-fmt-returns generics known =
+      writes_some _ known.write_str.ensures.value
+        (known.as_ref.result.now, known.as_ref.ensures.value,
+        known.as_str.ensures.value ∙ known.convert.ensures.value
+          ∙ ap encode_all (train_is {𝓁} (characters_of known.as_ref.result.now)))
+
+  pub upper_camel-impl-Display-for-AsUpperCamelCase-T-fmt-returns :
+      needs.upper_camel-impl-Display-for-AsUpperCamelCase-T-fmt-returns-goal {𝓁}
+  upper_camel-impl-Display-for-AsUpperCamelCase-T-fmt-returns generics known =
+      writes_some _ known.write_str.ensures.value
+        (known.as_ref.result.now, known.as_ref.ensures.value,
+        known.as_str.ensures.value ∙ known.convert.ensures.value
+          ∙ ap encode_all (upper_camel_is {𝓁} (characters_of known.as_ref.result.now)))
+
+  pub lower_camel-impl-Display-for-AsLowerCamelCase-T-fmt-returns :
+      needs.lower_camel-impl-Display-for-AsLowerCamelCase-T-fmt-returns-goal {𝓁}
+  lower_camel-impl-Display-for-AsLowerCamelCase-T-fmt-returns generics known =
+      writes_some _ known.write_str.ensures.value
+        (known.as_ref.result.now, known.as_ref.ensures.value,
+        known.as_str.ensures.value ∙ known.convert.ensures.value
+          ∙ ap encode_all (lower_camel_is {𝓁} (characters_of known.as_ref.result.now)))

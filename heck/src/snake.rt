@@ -1,0 +1,73 @@
+// Copyright 2026 The heck-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+use crate::convert::{Style, convert};
+use std::fmt::{self, Display, Formatter};
+
+const STYLE: Style = Style {
+    starts_upper: false,
+    words_upper: false,
+    rest_upper: false,
+    separator: Some('_'),
+};
+
+/// In snake_case, words are in lowercase, with an underscore between two.
+///
+/// ```
+/// use heck::ToSnakeCase;
+///
+/// let sentence = "We carry a new world here, in our hearts.";
+/// assert_eq!(sentence.to_snake_case(), "we_carry_a_new_world_here_in_our_hearts");
+/// ```
+pub trait ToSnakeCase {
+    ghost bytes: { Self → List ℕ };
+
+    fn to_snake_case(self) -> String
+        ensures { result ≡ specs.on_bytes specs.snake_case (bytes self) };
+}
+
+impl ToSnakeCase for &str {
+    ghost bytes = { λ it. it.now };
+
+    fn to_snake_case(self) -> String {
+        convert(self, STYLE)
+    }
+}
+
+/// Oh heck, this is another name for [`ToSnakeCase`].
+pub trait ToSnekCase {
+    ghost bytes: { Self → List ℕ };
+
+    fn to_snek_case(self) -> String
+        ensures { result ≡ specs.on_bytes specs.snake_case (bytes self) };
+}
+
+impl<T: ToSnakeCase> ToSnekCase for T {
+    ghost bytes = { T-ToSnakeCase.bytes };
+
+    fn to_snek_case(self) -> String {
+        self.to_snake_case()
+    }
+}
+
+/// Its `Display` writes the text in snake case.
+///
+/// ```
+/// use heck::AsSnakeCase;
+///
+/// let sentence = "We carry a new world here, in our hearts.";
+/// assert_eq!(format!("{}", AsSnakeCase(sentence)), "we_carry_a_new_world_here_in_our_hearts");
+/// ```
+#[derive(Drop)]
+pub struct AsSnakeCase<T: AsRef<str>>(pub T);
+
+impl<T: AsRef<str>> Display for AsSnakeCase<T> {
+    ghost shows = {
+        λ it. Some λ written.
+          (text : List ℕ) × T-AsStr.as_ref_gives it.field-0 text × (written ≡ specs.on_bytes specs.snake_case text)
+    };
+
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.write_str(convert(self.0.as_ref(), STYLE).as_str())
+    }
+}

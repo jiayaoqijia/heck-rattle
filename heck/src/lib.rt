@@ -1,0 +1,32 @@
+// Copyright 2026 The heck-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Case conversions such as snake_case and CamelCase, as in the Rust crate heck.
+//!
+//! The text is split into words, each word is put in a case, and the words are joined. Words are made of letters and
+//! digits. Inside such a run, a word also starts at an uppercase letter, if the last letter with a case before it is
+//! lowercase (`hello|World`), or if that one is uppercase too and a lowercase letter follows (`XML|Http`).
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod convert;
+mod kebab;
+mod lower_camel;
+mod shouty_kebab;
+mod shouty_snake;
+mod snake;
+mod tables;
+mod title;
+mod train;
+mod unicode;
+mod upper_camel;
+
+pub use kebab::{AsKebabCase, ToKebabCase};
+pub use lower_camel::{AsLowerCamelCase, ToLowerCamelCase};
+pub use shouty_kebab::{AsShoutyKebabCase, ToShoutyKebabCase};
+pub use shouty_snake::{AsShoutySnakeCase, AsShoutySnakeCase as AsShoutySnekCase, ToShoutySnakeCase, ToShoutySnekCase};
+pub use snake::{AsSnakeCase, AsSnakeCase as AsSnekCase, ToSnakeCase, ToSnekCase};
+pub use title::{AsTitleCase, ToTitleCase};
+pub use train::{AsTrainCase, ToTrainCase};
+pub use upper_camel::{AsUpperCamelCase, AsUpperCamelCase as AsPascalCase, ToPascalCase, ToUpperCamelCase};
